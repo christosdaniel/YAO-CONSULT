@@ -64,6 +64,17 @@ Security is set in the database (row-level security):
 
 The database setup is in `supabase/migrations/`, and the demo accounts are in `supabase/seed.sql`. The connection settings are in `prototype/shared/js/config.js`. The key there is the public *publishable* key, which is safe in a web page.
 
+## Customers (company web app)
+
+**Customers** (admin and warehouse staff) lists every customer, newest first:
+
+- **Online accounts** from the website, read from Supabase through `list_customers()`, so a new sign-up appears straight away. Each shows the phone (tap to call, or WhatsApp), email, address, the date they joined, their last sign-in and number of sign-ins, and their orders and amount spent.
+- **Phone, walk-in and WhatsApp buyers** without an account, taken from the orders and grouped by phone number.
+- Filters for *New (30 days)*, *Online accounts*, *Phone / walk-in* and *Disabled*, plus search by name, business, phone or email. *View* opens the customer's details and order history.
+- An admin can disable or enable a customer's account from that window. A disabled account can no longer sign in.
+
+Drivers cannot open this page. Staff still cannot read the accounts or sign-in tables directly: the function checks the role in the database. **Sign-in records** stays admin-only, for security checks (failed attempts, who used which system).
+
 ## Stock, offers and product photos (Supabase)
 
 The 527 products, their stock, offers and photos are stored in Supabase. A change made on one company PC is therefore seen on every other PC and on the website.
@@ -128,7 +139,7 @@ New customers can register on the website. The admin creates staff, driver and a
 | Requirement | Where |
 |---|---|
 | FR1 Catalogue with category, pack and price per carton | Website: home, shop and product pages (from the 28/02/2026 price list). Wholesale and retail prices are kept in the company app |
-| FR2 Register and log in | Website sign in / register; company web app staff sign in. Accounts and sign-in records in Supabase |
+| FR2 Register and log in | Website sign in / register; company web app staff sign in. Accounts and sign-in records in Supabase; all customers under **Customers** |
 | FR3 Bulk orders (several products) | Cart and staff new-order screen; the order type (*Bulk*) shows in the company app only |
 | FR4 Retail vs wholesale by quantity | Applied per product line automatically: retail for 1–3 cartons, wholesale from 4 (Admin → Users & settings, see OI1). Not explained on the website |
 | FR5 Pickup or delivery | Checkout and new-order screen |

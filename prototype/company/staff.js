@@ -111,7 +111,7 @@
 
   // ---------- shell ----------
   const NAV = [
-    ["OPERATIONS"], ["dashboard", "chart", "Dashboard"], ["new-order", "plus", "New order"], ["orders", "list", "Orders"], ["preorders", "hourglass", "Pre-orders"],
+    ["OPERATIONS"], ["dashboard", "chart", "Dashboard"], ["new-order", "plus", "New order"], ["orders", "list", "Orders"], ["preorders", "hourglass", "Pre-orders"], ["customers", "users", "Customers"],
     ["WAREHOUSE"], ["stock", "package", "Stock"], ["offers", "tag", "Offers"], ["alerts", "alert", "Low-stock alerts"], ["activity", "history", "Stock activity"],
     ["FINANCE & FLEET"], ["payments", "wallet", "Payments"], ["deliveries", "truck", "Deliveries"],
     ["ADMIN"], ["products", "tag", "Products & prices"], ["users", "users", "Users & settings"], ["logins", "lock", "Sign-in records"],
@@ -389,7 +389,7 @@
             <div class="field"><label>Wholesale price applies from (cartons per product)</label><input class="input" id="wm" type="number" min="2" value="${db.settings.wholesaleMinCartons}"><span class="small muted">Retail = 1 to ${db.settings.wholesaleMinCartons - 1} cartons. Client to confirm whether exactly 3 is retail or wholesale (open issue OI1).</span></div>
             <div class="field"><label>Default low-stock threshold (cartons)</label><input class="input" id="dtf" type="number" min="0" value="${db.settings.defaultThreshold}"><span class="small muted">Client proposal: 80 to 100. Each product can override it.</span></div>
             <button class="btn" id="saveset">Save rules</button></div></div>
-          <div class="panel"><header><h3>Customer accounts${online ? ' <span class="badge info">Supabase</span>' : ""}</h3><span class="spacer"></span><span class="small muted">${custs.length}</span></header>${custs.map((c) => `<div class="list-row"><div style="flex:1"><b class="small">${esc(c.name)}</b><div class="small muted">${esc(c.business || "")} · ${esc(c.email)}</div></div></div>`).join("")}</div>
+          <div class="panel"><header><h3>Customer accounts</h3><span class="spacer"></span><span class="small muted">${custs.length}</span></header><div class="pbody small">Customers create their own accounts on the website. See them all, with their orders, under <a href="#/customers"><b>Customers</b></a>.</div></div>
           <div class="panel"><header><h3>Demo data</h3></header><div class="pbody stack"><div class="small muted">Reset all orders, stock and accounts to the starting demo state.</div><div><button class="btn danger" id="resetdb">Reset demo data</button></div>${online ? '<div class="small muted">Accounts and sign-in records are kept in Supabase and are not affected.</div>' : ""}</div></div>
         </div></div>`);
     $("#adduser").onclick = () => modal("Add staff user", `<div class="stack"><div class="field"><label>Full name</label><input class="input" id="un"></div><div class="field"><label>Email (used to sign in)</label><input class="input" id="ue" type="email"></div><div class="field"><label>Phone</label><input class="input" id="up"></div>
@@ -453,6 +453,65 @@
   }
 
   // Sign-in records for both systems, kept in Supabase (admin only).
+  // ---------- customers (accounts on the website + phone / walk-in buyers) ----------
+  async function customers(u, r) {
+    const q = (r.params.get("q") || "").trim().toLowerCase(), f = r.params.get("f") || "all";
+    const online = window.YaoAuth && YaoAuth.enabled;
+    shell(u, "customers", "Customers", "Everyone who has bought from us or has an account on the website, newest first", '<div class="panel"><div class="pbody muted">Loading…</div></div>');
+    const db = S.load();
+    let accounts = db.users.filter((x) => x.type === "customer").map((x) => ({ id: x.sbId || x.id, email: x.email, name: x.name, business: x.business, phone: x.phone, address: x.address, active: x.active !== false, created_at: x.created }));
+    if (online) { try { accounts = await YaoAuth.listCustomers(); } catch (e) { toast(e.message); } }
+    if (route().parts[0] !== "customers") return;
+    const digits = (s) => String(s || "").replace(/\D/g, "").slice(-9);
+    const localIds = (a) => db.users.filter((x) => x.type === "customer" && (x.sbId === a.id || x.id === a.id || x.email === a.email)).map((x) => x.id).concat(a.id);
+    const NEW_DAYS = 30, isNew = (d) => d && Date.now() - new Date(d) < NEW_DAYS * 864e5;
+    const list = accounts.map((a) => { const ids = localIds(a); const orders = db.orders.filter((o) => ids.includes(o.customerId)); return Object.assign({ kind: "Online account", orders, ids }, a); });
+    // Phone, walk-in and WhatsApp buyers without an account, grouped by phone number (or name).
+    const known = new Set(list.flatMap((c) => c.ids));
+    const offline = {};
+    db.orders.filter((o) => !o.customerId || !known.has(o.customerId)).forEach((o) => {
+      const k = digits(o.phone) || (o.customerName || "").toLowerCase(); if (!k) return;
+      const c = offline[k] || (offline[k] = { id: "x-" + k, kind: "No account", name: o.customerName, phone: o.phone, orders: [], active: true, created_at: o.created });
+      c.orders.push(o); if (o.created < c.created_at) c.created_at = o.created;
+    });
+    let all = list.concat(Object.values(offline)).map((c) => { const live = c.orders.filter((o) => o.status !== "Cancelled"); return Object.assign(c, { spent: live.reduce((s, o) => s + o.total, 0), lastOrder: c.orders.reduce((m, o) => (o.created > m ? o.created : m), "") }); });
+    const n = { all: all.length, new: all.filter((c) => isNew(c.created_at)).length, online: list.length, offline: all.length - list.length, disabled: all.filter((c) => !c.active).length };
+    if (f === "new") all = all.filter((c) => isNew(c.created_at)); if (f === "online") all = all.filter((c) => c.kind === "Online account"); if (f === "offline") all = all.filter((c) => c.kind === "No account"); if (f === "disabled") all = all.filter((c) => !c.active);
+    if (q) all = all.filter((c) => [c.name, c.business, c.email, c.phone, c.address].some((v) => String(v || "").toLowerCase().includes(q)) || digits(c.phone).includes(q.replace(/\D/g, "") || "~"));
+    all.sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
+    const qs = (k, v) => { const p = new URLSearchParams(r.params); if (v && v !== "all") p.set(k, v); else p.delete(k); return "#/customers?" + p.toString(); };
+    const chip = (v, label) => `<a class="chip ${f === v ? "on" : ""}" href="${qs("f", v)}">${label} <span class="muted">${n[v]}</span></a>`;
+    const day = (d) => (d ? new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "—");
+    const wa = (p) => { const d = String(p || "").replace(/\D/g, ""); return d ? "https://wa.me/" + (d.startsWith("0") ? "233" + d.slice(1) : d) : null; };
+    root.querySelector(".content").innerHTML = `
+      <div class="filters-bar"><input class="input" id="cq" placeholder="Search name, business, phone or email" value="${esc(q)}" style="max-width:320px">
+        ${chip("all", "All")}${chip("new", "New (" + NEW_DAYS + " days)")}${chip("online", "Online accounts")}${chip("offline", "Phone / walk-in")}${n.disabled ? chip("disabled", "Disabled") : ""}</div>
+      <div class="table-wrap"><table class="table"><thead><tr><th>Customer</th><th>Contact</th><th>Type</th><th>Customer since</th><th>Last sign-in</th><th class="num">Orders</th><th class="num">Spent</th><th></th></tr></thead><tbody>
+      ${all.map((c) => `<tr><td><b>${esc(c.business || c.name || "—")}</b>${c.business && c.name ? `<div class="small muted">${esc(c.name)}</div>` : ""}${isNew(c.created_at) ? ' <span class="badge info">New</span>' : ""}${c.active ? "" : ' <span class="badge danger">Disabled</span>'}</td>
+        <td class="small">${c.phone ? `<a href="tel:${esc(c.phone)}">${esc(c.phone)}</a>` : ""}${c.email ? `<div class="muted">${esc(c.email)}</div>` : ""}</td>
+        <td class="small">${c.kind}</td><td class="small">${day(c.created_at)}</td><td class="small">${c.kind === "No account" ? "—" : c.last_sign_in ? dt(c.last_sign_in) : "Never"}</td>
+        <td class="num">${c.orders.length}</td><td class="num">${fmt(c.spent)}</td><td><button class="btn sm outline" data-cust="${esc(c.id)}">View</button></td></tr>`).join("") || '<tr><td colspan="8" class="muted">No customers match.</td></tr>'}
+      </tbody></table></div>
+      <p class="small muted">Online accounts come from the website (Supabase). Phone, walk-in and WhatsApp buyers are taken from the orders and grouped by phone number. "New" means the first account or order was in the last ${NEW_DAYS} days.</p>`;
+    const cq = $("#cq"); let t; cq.oninput = () => { clearTimeout(t); t = setTimeout(() => { location.hash = qs("q", cq.value.trim()); }, 350); };
+    if (q) { cq.focus(); cq.setSelectionRange(cq.value.length, cq.value.length); }
+    root.querySelectorAll("[data-cust]").forEach((b) => (b.onclick = () => {
+      const c = all.find((x) => x.id === b.dataset.cust); const w = wa(c.phone);
+      const admin = u.role === "admin" && online && c.kind === "Online account";
+      modal(esc(c.business || c.name || "Customer"), `<div class="stack small">
+        <div><b>${esc(c.name || "")}</b>${c.business ? " · " + esc(c.business) : ""}</div>
+        ${c.phone ? `<div>${icon("phone", 14)} <a href="tel:${esc(c.phone)}">${esc(c.phone)}</a>${w ? ` · <a href="${w}" target="_blank" rel="noopener">WhatsApp</a>` : ""}</div>` : ""}
+        ${c.email ? `<div>${icon("mail", 14)} <a href="mailto:${esc(c.email)}">${esc(c.email)}</a></div>` : ""}
+        ${c.address ? `<div>${icon("pin", 14)} ${esc(c.address)}</div>` : ""}
+        <div class="muted">${c.kind} · customer since ${day(c.created_at)}${c.kind === "Online account" ? ` · ${c.sign_ins || 0} sign-in${c.sign_ins == 1 ? "" : "s"}` : ""}</div>
+        <h4 style="margin:8px 0 0">Orders (${c.orders.length}) · ${fmt(c.spent)}</h4>
+        ${c.orders.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Order</th><th>Date</th><th>Status</th><th class="num">Total</th></tr></thead><tbody>${c.orders.slice().sort((a, b) => b.created.localeCompare(a.created)).map((o) => `<tr><td><a href="#/orders/${o.id}" data-close>${o.id}</a></td><td>${dt(o.created)}</td><td>${badge(o.status)}</td><td class="num">${fmt(o.total)}</td></tr>`).join("")}</tbody></table></div>` : '<div class="muted">No orders yet.</div>'}
+        <div class="muted">Orders are still kept per browser in this prototype, so this shows the orders recorded on this computer.</div></div>`,
+        [["Close", "outline", () => true]].concat(admin ? [[c.active ? "Disable account" : "Enable account", c.active ? "danger" : "", () => { YaoAuth.setActive(c.id, !c.active).then(() => { toast(c.active ? "Account disabled. They can no longer sign in." : "Account enabled."); render(); }).catch((e) => toast(e.message)); return true; }]] : []));
+      document.querySelectorAll(".modal [data-close]").forEach((a) => a.addEventListener("click", () => document.querySelectorAll(".modal-back, .modal").forEach((m) => m.remove())));
+    }));
+  }
+
   async function logins(u, r) {
     const appF = r.params.get("app") || "", evF = r.params.get("event") || "";
     const qs = (k, v) => { const p = new URLSearchParams(r.params); if (v) p.set(k, v); else p.delete(k); return "#/logins?" + p.toString(); };
@@ -473,7 +532,7 @@
   }
 
   // ---------- router ----------
-  const PAGES = { dashboard, "new-order": newOrder, orders, preorders, stock, alerts, activity, payments, deliveries, products, users, settings: users, logins, offers };
+  const PAGES = { dashboard, "new-order": newOrder, orders, preorders, stock, alerts, activity, payments, deliveries, products, users, settings: users, logins, offers, customers };
   function render() {
     const u = S.currentUser("staff"); const r = route(); const page = r.parts[0];
     if (page === "reset") return resetPage();

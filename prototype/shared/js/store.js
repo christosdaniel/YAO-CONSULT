@@ -184,8 +184,8 @@
 
   // FR16: what each role may open in the company web app.
   const ROLE_PAGES = {
-    admin: ["dashboard", "new-order", "orders", "preorders", "stock", "offers", "alerts", "payments", "deliveries", "products", "users", "logins", "activity", "settings"],
-    staff: ["dashboard", "new-order", "orders", "preorders", "stock", "offers", "alerts", "payments", "deliveries", "activity"],
+    admin: ["dashboard", "new-order", "orders", "preorders", "customers", "stock", "offers", "alerts", "payments", "deliveries", "products", "users", "logins", "activity", "settings"],
+    staff: ["dashboard", "new-order", "orders", "preorders", "customers", "stock", "offers", "alerts", "payments", "deliveries", "activity"],
     driver: ["deliveries"],
   };
 

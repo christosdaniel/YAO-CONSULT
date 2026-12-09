@@ -157,6 +157,8 @@
 
   // ---------- admin (company web app) ----------
   async function listAccounts(k) { return check(await client.from("profiles").select("*").eq("kind", k).order("created_at")); }
+  // Every customer account with their last sign-in (admin and staff; checked in the database).
+  async function listCustomers() { return check(await client.rpc("list_customers")) || []; }
   async function setActive(sbId, active) {
     check(await client.from("profiles").update({ active }).eq("id", sbId));
     const db = S.load(); const u = db.users.find((x) => (x.sbId || x.id) === sbId); if (u) { u.active = active; S.save(db); }
@@ -174,5 +176,5 @@
   if (enabled) Object.assign(S, { login: serial(login), register: serial(register), logout, changePassword: serial(changePassword), requestReset, updateProfile, authMode: "supabase" });
   else S.authMode = "local";
 
-  window.YaoAuth = { enabled, client: () => client, init, setNewPassword: serial(setNewPassword), listAccounts, setActive, adminSetPassword, loginRecords, sbIdOf, APP_OF, resendConfirmation: serial(resendConfirmation) };
+  window.YaoAuth = { enabled, client: () => client, init, setNewPassword: serial(setNewPassword), listAccounts, setActive, adminSetPassword, loginRecords, listCustomers, sbIdOf, APP_OF, resendConfirmation: serial(resendConfirmation) };
 })();
