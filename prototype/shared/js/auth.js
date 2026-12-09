@@ -29,7 +29,10 @@
   const serial = (fn) => function () { const args = arguments; const run = queue.then(() => fn.apply(null, args)); queue = run.catch(() => {}); return run; };
   const signOutHere = () => client.auth.signOut({ scope: "local" });
 
-  const here = () => location.href.split("#")[0].split("?")[0];
+  const page = () => location.href.split("#")[0].split("?")[0];
+  // Email links must open the live site: a file:// or localhost address
+  // only works on the computer that sent it.
+  const here = () => (/^https:/.test(location.protocol) && !/^(localhost|127\.)/.test(location.hostname)) || !(cfg && cfg.site && cfg.site[app]) ? page() : cfg.site[app];
   const ua = () => (navigator.userAgent || "").slice(0, 300);
   const fail = (msg) => { throw new Error(msg); };
   const netMsg = "We cannot reach the sign-in service. Check your internet connection and try again.";
@@ -59,12 +62,14 @@
     if (!enabled) return { mode: "local" };
     const recovering = /type=recovery/.test(location.hash);
     const fromEmail = /access_token=|error_description=/.test(location.hash);
+    const linkError = /error_description=/.test(location.hash) ? (/expired|invalid/i.test(decodeURIComponent(location.hash)) ? "This email link has expired or was already used. Sign in below: if your email is not confirmed yet, you can ask for a new link." : decodeURIComponent((location.hash.match(/error_description=([^&]*)/) || [])[1] || "").replace(/\+/g, " ")) : null;
     client = window.supabase.createClient(cfg.url, cfg.key, { auth: { storageKey: "yao-auth-" + which, flowType: "implicit", detectSessionInUrl: true, persistSession: true, autoRefreshToken: true } });
     let session = null;
     try { session = (await client.auth.getSession()).data.session; } catch (e) { session = null; }
-    if (fromEmail) history.replaceState(null, "", here() + (recovering ? "#/reset" : "#/"));
+    if (fromEmail) history.replaceState(null, "", page() + (recovering && !linkError ? "#/reset" : linkError ? "#/login" : "#/"));
+    if (linkError) sessionStorage.setItem("yao-link-error", linkError);
     client.auth.onAuthStateChange((evt) => { if (evt === "PASSWORD_RECOVERY") location.hash = "#/reset"; });
-    if (!session) { endSession(kind); return { mode: "supabase" }; }
+    if (!session) { endSession(kind); return { mode: "supabase", linkError }; }
     try {
       const p = await profile(session.user.id);
       if (p && p.kind === kind && p.active) { startSession(kind, mirror(p).id); }
@@ -80,7 +85,7 @@
     if (res.error) {
       if (res.error.name === "AuthRetryableFetchError") fail(netMsg);
       await logFailed(email);
-      if (/not confirmed/i.test(res.error.message)) fail("Please confirm your email first. Open the link we sent to " + email + ".");
+      if (/not confirmed/i.test(res.error.message)) { const e = new Error("Please confirm your email first. Open the link we sent to " + email + ". The link works for one hour."); e.unconfirmed = email; throw e; }
       fail("Email or password is incorrect.");
     }
     const p = await profile(res.data.user.id);
@@ -88,6 +93,11 @@
     if (!p.active) { await signOutHere(); await logFailed(email); fail("This account has been disabled. Please contact the administrator."); }
     await logEvent("sign_in", p.id, email);
     const u = mirror(p); startSession(k, u.id); return u;
+  }
+
+  // Send the confirmation email again (the link in it works for one hour).
+  async function resendConfirmation(email) {
+    check(await client.auth.resend({ type: "signup", email: String(email).trim().toLowerCase(), options: { emailRedirectTo: here() } }));
   }
 
   async function register(info) {
@@ -164,5 +174,5 @@
   if (enabled) Object.assign(S, { login: serial(login), register: serial(register), logout, changePassword: serial(changePassword), requestReset, updateProfile, authMode: "supabase" });
   else S.authMode = "local";
 
-  window.YaoAuth = { enabled, client: () => client, init, setNewPassword: serial(setNewPassword), listAccounts, setActive, adminSetPassword, loginRecords, sbIdOf, APP_OF };
+  window.YaoAuth = { enabled, client: () => client, init, setNewPassword: serial(setNewPassword), listAccounts, setActive, adminSetPassword, loginRecords, sbIdOf, APP_OF, resendConfirmation: serial(resendConfirmation) };
 })();

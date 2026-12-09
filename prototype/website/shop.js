@@ -335,13 +335,23 @@ ${onOffer.length ? `<section class="section container"><div class="sec-head"><h2
       </div></div>`;
     const f = $("#auth");
     const fill = $("#fill"); if (fill) fill.onclick = () => { f.email.value = "kofi@example.com"; f.password.value = "demo1234"; };
+    const linkErr = sessionStorage.getItem("yao-link-error");
+    if (linkErr && mode === "login") { sessionStorage.removeItem("yao-link-error"); $("#err").innerHTML = `<div class="form-error">${esc(linkErr)}</div>`; }
+    const resend = (email) => {
+      $("#err").insertAdjacentHTML("beforeend", `<button type="button" class="btn outline sm" id="resend" style="margin-top:8px">Send the confirmation link again</button>`);
+      $("#resend").onclick = async (ev) => {
+        ev.currentTarget.disabled = true;
+        try { await YaoAuth.resendConfirmation(email); $("#err").innerHTML = `<div class="form-ok">We sent a new confirmation link to ${esc(email)}. Open it within one hour.</div>`; }
+        catch (x) { $("#err").innerHTML = `<div class="form-error">${esc(/rate|seconds|limit/i.test(x.message) ? "Too many emails were sent just now. Please wait a few minutes and try again." : x.message)}</div>`; }
+      };
+    };
     f.onsubmit = async (e) => {
       e.preventDefault(); const d = Object.fromEntries(new FormData(f));
       try {
         if (mode === "register") await S.register(Object.assign(d, { type: "customer" }));
         await S.login("customer", d.email, d.password);
         sessionStorage.removeItem("yao-after-login"); location.hash = after;
-      } catch (err) { $("#err").innerHTML = `<div class="${err.confirm ? "form-ok" : "form-error"}">${esc(err.message)}</div>`; if (err.confirm) f.reset(); }
+      } catch (err) { $("#err").innerHTML = `<div class="${err.confirm ? "form-ok" : "form-error"}">${esc(err.message)}</div>`; if (err.confirm) f.reset(); if (err.unconfirmed && window.YaoAuth && YaoAuth.resendConfirmation) resend(err.unconfirmed); }
     };
   }
 

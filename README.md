@@ -93,7 +93,11 @@ Orders, pre-orders, payments and deliveries are still demo data kept in each bro
 
 ### One-time settings in the Supabase dashboard
 
-1. **Authentication → URL Configuration:** set **Site URL** to `https://christosdaniel.github.io/YAO-CONSULT/`. Add `https://christosdaniel.github.io/YAO-CONSULT/prototype/website/` and `https://christosdaniel.github.io/YAO-CONSULT/prototype/company/` under **Redirect URLs**. The confirmation and password-reset emails then bring people back to the right system.
+1. **Authentication → URL Configuration** (needed, or the confirmation link opens `localhost:3000` and fails):
+   - **Site URL:** `https://christosdaniel.github.io/YAO-CONSULT/prototype/website/`
+   - **Redirect URLs** → *Add URL*: `https://christosdaniel.github.io/YAO-CONSULT/**`
+
+   The confirmation and password-reset emails then bring people back to the right system. When the page is opened from a file, the emails still point to the live site (set in `config.js`). An email link works for one hour. If it has expired, sign in, and the website offers to send a new one.
 2. **Authentication → Sign In / Providers → Email:** *Confirm email* is on by default, so new customers must click the link in their email before they can sign in. Supabase's built-in email sender only allows a few emails per hour. Add your own SMTP under **Authentication → Emails** before going live.
 3. Optional: turn on **leaked password protection** under **Authentication → Passwords**.
 
