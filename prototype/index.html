@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Yao Consult · Prototype</title>
+<link rel="icon" href="assets/logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Poppins:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/styles.css">
+<style>
+ body{background:var(--navy);color:#fff;min-height:100vh;display:grid;place-items:center;padding:32px 16px}
+ .wrap{width:min(980px,100%);display:grid;gap:28px}
+ .logo-chip{background:#fff;border-radius:16px;padding:14px 18px;justify-self:start}
+ .logo-chip img{height:52px}
+ .choices{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+ .choice-card{background:#fff;color:var(--ink);border-radius:20px;padding:28px;display:grid;gap:12px;text-decoration:none!important;transition:transform .15s}
+ .choice-card:hover{transform:translateY(-3px)}
+ .choice-card .ib{width:52px;height:52px;border-radius:14px;display:grid;place-items:center;background:var(--navy-50);color:var(--navy)}
+ .choice-card.lime .ib{background:var(--lime-50)}
+ .choice-card ul{margin:0;padding-left:18px;color:var(--muted);font-size:14px}
+ @media(max-width:760px){.choices{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+ <span class="logo-chip"><img src="assets/logo.png" alt="Yao Consult & Business Ventures"></span>
+ <div><h1 style="font-size:38px;margin:0">Online Ordering, Delivery & Stock Management</h1>
+ <p style="opacity:.85;max-width:720px">Clickable prototype for the Main Warehouse, Tantra Hills, Accra. Both parts run in the browser and share one demo database, so an order placed on the website appears straight away in the company web app.</p></div>
+ <div class="choices">
+  <a class="choice-card" href="shop.html"><span class="ib" id="i1"></span><h2 style="margin:0">Customer website</h2>
+   <ul><li>Responsive on phone, tablet and desktop</li><li>All 527 products with wholesale & retail carton prices</li><li>Cart, checkout, pickup or delivery, 4 payment methods</li><li>Customer register / sign in, order tracking, pre-orders</li></ul>
+   <span class="small">Demo customer: <b>kofi@example.com</b> / demo1234</span><span class="btn">Open website</span></a>
+  <a class="choice-card lime" href="staff.html"><span class="ib" id="i2"></span><h2 style="margin:0">Company web app</h2>
+   <ul><li>Staff sign in with roles: Admin, Warehouse Staff, Driver</li><li>Dashboard, phone & walk-in orders, stock, restock, alerts</li><li>Payments (cheque pending until cleared), deliveries & fleet</li><li>Admin: products, prices, thresholds, users & rules</li></ul>
+   <span class="small">admin@yao.demo / admin123 · staff@yao.demo / staff123 · driver@yao.demo / driver123</span><span class="btn accent">Open web app</span></a>
+ </div>
+ <p class="small" style="opacity:.7">Prototype for GHSCC.211 Software Design coursework. Stock figures are demo values; prices are from the client price list dated 28/02/2026. Data is stored in this browser only. Use “Reset demo data” in the web app (Admin → Users & settings) to start again.</p>
+</div>
+<script src="js/icons.js"></script>
+<script>document.getElementById('i1').innerHTML=icon('cart',26);document.getElementById('i2').innerHTML=icon('chart',26);</script>
+</body>
+</html>

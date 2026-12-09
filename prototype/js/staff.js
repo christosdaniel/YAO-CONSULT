@@ -1,0 +1,349 @@
+/* Yao Consult — company web app (staff, admin, driver). Runs in any browser,
+ * nothing to install. Every page checks the signed-in user's role (FR16).
+ */
+(function () {
+  "use strict";
+  const S = window.YaoStore, $ = (s, el = document) => el.querySelector(s), esc = S.esc, fmt = S.fmt, dt = S.dt;
+  const root = $("#root");
+  const ROLE_LABEL = { admin: "Admin (Manager)", staff: "Warehouse Staff", driver: "Driver" };
+
+  function toast(msg) { const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2800); }
+  function route() { const h = location.hash.replace(/^#\/?/, ""); const [path, qs] = h.split("?"); return { parts: (path || "").split("/"), params: new URLSearchParams(qs || "") }; }
+  const tone = (s) => (/Delivered|Collected|Cleared|Paid|Fulfilled|In stock/.test(s) ? "success" : /Awaiting|Pending|Low|Pay on/.test(s) ? "warning" : /Out of stock|Cancelled/.test(s) ? "danger" : "info");
+  const badge = (s) => `<span class="badge ${tone(s)}">${esc(s)}</span>`;
+  const thumb = (p) => { const u = S.photoUrl(p); return `<span class="thumb">${u ? `<img src="${u}" alt="">` : esc(p.name.slice(0, 2).toUpperCase())}</span>`; };
+  const userName = (id) => { const u = S.load().users.find((x) => x.id === id); return u ? u.name : "Customer (online)"; };
+
+  function modal(title, body, actions) {
+    const back = document.createElement("div"); back.className = "modal-back";
+    back.innerHTML = `<div class="modal" role="dialog" aria-modal="true"><header><h3 style="margin:0">${title}</h3><span class="spacer"></span><button class="btn ghost sm" data-x>${icon("x", 18)}</button></header><div class="body">${body}</div><footer></footer></div>`;
+    const close = () => back.remove();
+    back.querySelector("[data-x]").onclick = close; back.onclick = (e) => { if (e.target === back) close(); };
+    const foot = back.querySelector("footer");
+    (actions || []).forEach(([label, cls, fn]) => { const b = document.createElement("button"); b.className = "btn " + (cls || ""); b.textContent = label; b.onclick = () => { try { if (fn(back) !== false) close(); } catch (e) { const er = back.querySelector(".err"); if (er) er.innerHTML = `<div class="form-error">${esc(e.message)}</div>`; else toast(e.message); } }; foot.appendChild(b); });
+    document.body.appendChild(back); return back;
+  }
+
+  // ---------- login ----------
+  function loginPage() {
+    root.innerHTML = `<div class="login-page"><div class="login-side"><span class="brand"><img src="assets/logo.png" alt="Yao Consult"></span>
+      <div><h1 style="font-size:40px">Warehouse management, in your browser.</h1><p style="opacity:.85;font-size:17px;max-width:480px">Take phone and walk-in orders, track stock in cartons, get low-stock alerts, confirm payments and log every delivery. Works on any PC, laptop, tablet or phone, with nothing to install.</p></div>
+      <div class="small" style="opacity:.7">Main Warehouse · Tantra Hills, Accra · Staff access only</div></div>
+      <div class="login-form"><form id="f">
+        <div><h1 style="margin:0">Staff sign in</h1><p class="muted" style="margin:6px 0 0">Use the account your administrator created for you.</p></div>
+        <div class="field"><label>Email</label><input class="input" name="email" type="email" required autocomplete="username"></div>
+        <div class="field"><label>Password</label><input class="input" name="password" type="password" required autocomplete="current-password"></div>
+        <div id="err"></div>
+        <button class="btn block">${icon("lock", 16)} Sign in</button>
+        <div class="small muted">Forgot your password? Ask an administrator to reset it in Users & Settings.</div>
+        <div class="demo-box"><b>Demo accounts</b> (click to fill in):
+          <div class="role-tabs" style="margin-top:8px"><button type="button" data-demo="admin@yao.demo|admin123">Admin</button><button type="button" data-demo="staff@yao.demo|staff123">Warehouse staff</button><button type="button" data-demo="driver@yao.demo|driver123">Driver</button></div></div>
+        <a class="small" href="index.html">← Back to prototype home</a>
+      </form></div></div>`;
+    const f = $("#f");
+    root.querySelectorAll("[data-demo]").forEach((b) => (b.onclick = () => { const [e, p] = b.dataset.demo.split("|"); f.email.value = e; f.password.value = p; root.querySelectorAll("[data-demo]").forEach((x) => x.classList.toggle("on", x === b)); }));
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      try { const u = await S.login("staff", f.email.value, f.password.value); location.hash = "#/" + S.ROLE_PAGES[u.role][0]; render(); }
+      catch (err) { $("#err").innerHTML = `<div class="form-error">${esc(err.message)}</div>`; }
+    };
+  }
+
+  // ---------- shell ----------
+  const NAV = [
+    ["OPERATIONS"], ["dashboard", "chart", "Dashboard"], ["new-order", "plus", "New order"], ["orders", "list", "Orders"], ["preorders", "hourglass", "Pre-orders"],
+    ["WAREHOUSE"], ["stock", "package", "Stock"], ["alerts", "alert", "Low-stock alerts"], ["activity", "history", "Stock activity"],
+    ["FINANCE & FLEET"], ["payments", "wallet", "Payments"], ["deliveries", "truck", "Deliveries"],
+    ["ADMIN"], ["products", "tag", "Products & prices"], ["users", "users", "Users & settings"],
+  ];
+  function counts(db, u) {
+    return {
+      orders: db.orders.filter((o) => !/Delivered|Collected|Cancelled/.test(o.status)).length,
+      preorders: db.preorders.filter((p) => p.status === "Pending").length,
+      alerts: db.alerts.filter((a) => !a.resolved).length,
+      payments: db.orders.filter((o) => !/Cleared|Paid/.test(o.payment.status)).length,
+      deliveries: db.orders.filter((o) => o.fulfilment === "Delivery" && o.status !== "Delivered" && (u.role !== "driver" || (o.delivery && o.delivery.driverId === u.id))).length,
+    };
+  }
+  function shell(u, page, title, sub, html) {
+    const db = S.load(); const allowed = S.ROLE_PAGES[u.role]; const c = counts(db, u);
+    const items = []; let pendingSec = null;
+    NAV.forEach((n) => { if (n.length === 1) { pendingSec = n[0]; return; } if (!allowed.includes(n[0])) return; if (pendingSec) { items.push(`<div class="sec">${pendingSec}</div>`); pendingSec = null; } const k = c[n[0]]; items.push(`<a class="nav ${page === n[0] ? "on" : ""}" href="#/${n[0]}">${icon(n[1], 18)} ${n[2]}${k ? `<span class="count ${n[0] === "alerts" ? "red" : ""}">${k}</span>` : ""}</a>`); });
+    root.innerHTML = `<div class="app-shell"><aside class="sidebar" id="sb"><div class="brand"><img src="assets/logo.png" alt="Yao Consult"></div>${items.join("")}
+      <div class="me"><span class="avatar">${esc(u.name.split(" ").map((w) => w[0]).join("").slice(0, 2))}</span><div style="min-width:0"><div style="font-weight:600;font-size:13px">${esc(u.name)}</div><div class="small" style="opacity:.75">${ROLE_LABEL[u.role]}</div></div><span class="spacer"></span><button class="btn ghost sm" id="logout" title="Sign out" style="color:#fff">${icon("logout", 18)}</button></div></aside>
+      <main><div class="topbar"><button class="btn ghost sm menu-btn" id="menu">${icon("menu", 22)}</button><div><h1>${title}</h1><div class="small muted">${sub || ""}</div></div><span class="spacer"></span>
+        ${u.role !== "driver" ? `<form class="search" id="gs" style="flex:0 1 320px">${icon("search", 16)}<input placeholder="Search product or order no."></form>` : ""}
+        <span class="date small" style="border:1px solid var(--line);border-radius:9px;padding:8px 12px">${icon("clock", 14)} ${new Date().toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" })}</span>
+        ${allowed.includes("alerts") ? `<a class="bell" href="#/alerts" title="Low-stock alerts">${icon("bell", 18)}${c.alerts ? `<span class="n">${c.alerts}</span>` : ""}</a>` : ""}</div>
+      <div class="content">${html}</div></main></div>`;
+    $("#logout").onclick = () => { S.logout("staff"); location.hash = "#/login"; render(); };
+    $("#menu").onclick = () => $("#sb").classList.toggle("open");
+    const gs = $("#gs"); if (gs) gs.onsubmit = (e) => { e.preventDefault(); const q = gs.querySelector("input").value.trim(); location.hash = /^YC-/i.test(q) ? "#/orders/" + q.toUpperCase() : "#/stock?q=" + encodeURIComponent(q); };
+  }
+
+  // ---------- pages ----------
+  function dashboard(u) {
+    const db = S.load(); const today = new Date().toDateString();
+    const todays = db.orders.filter((o) => new Date(o.created).toDateString() === today);
+    const alerts = db.alerts.filter((a) => !a.resolved);
+    const cheques = db.orders.filter((o) => o.payment.status === "Pending clearance");
+    const pendingDel = db.orders.filter((o) => o.fulfilment === "Delivery" && o.status !== "Delivered");
+    const kpi = (href, ic, cls, label, val, detail) => `<a class="kpi" href="${href}"><div class="top"><span class="ib ${cls}">${icon(ic, 20)}</span>${label}</div><b>${val}</b><span class="small muted">${detail}</span></a>`;
+    shell(u, "dashboard", "Dashboard", "Main Warehouse overview · Tantra Hills", `
+      <div class="kpis">
+        ${kpi("#/orders", "list", "", "Orders today", todays.length, fmt(todays.reduce((s, o) => s + o.total, 0)) + " in sales")}
+        ${kpi("#/alerts", "alert", "red", "Low-stock products", alerts.length, alerts.filter((a) => a.qty === 0).length + " out of stock")}
+        ${kpi("#/payments", "wallet", "amber", "Cheques pending", cheques.length, fmt(cheques.reduce((s, o) => s + o.total, 0)) + " awaiting clearance")}
+        ${kpi("#/deliveries", "truck", "green", "Deliveries open", pendingDel.length, db.vehicles.length + " vehicles in fleet")}
+      </div>
+      <div class="cols-2">
+        <div class="panel"><header><h3>Recent orders</h3><span class="spacer"></span><a class="btn outline sm" href="#/new-order">${icon("plus", 14)} New order</a></header>
+          <div class="table-wrap" style="border:0;border-radius:0"><table class="table"><thead><tr><th>Order</th><th>Customer</th><th>Source</th><th>Type</th><th>Status</th><th class="num">Total</th></tr></thead><tbody>
+          ${db.orders.slice(0, 7).map((o) => `<tr><td><a href="#/orders/${o.id}"><b>${o.id}</b></a><div class="small muted">${dt(o.created)}</div></td><td>${esc(o.customerName)}</td><td>${esc(o.source)}</td><td>${esc(o.orderType)}</td><td>${badge(o.status)}</td><td class="num">${fmt(o.total)}</td></tr>`).join("")}
+          </tbody></table></div></div>
+        <div class="panel"><header><h3>${icon("alert", 18)} Low-stock alerts</h3><span class="spacer"></span><a class="small" href="#/alerts">View all</a></header>
+          ${alerts.slice(0, 7).map((a) => { const p = S.product(a.productId); return `<div class="list-row"><div style="flex:1;min-width:0"><b class="small">${esc(p.name)}</b><div class="small muted">${esc(p.pack)} · threshold ${p.threshold}</div></div>${badge(a.qty === 0 ? "Out of stock" : "Low · " + a.qty + " ctns")}<button class="btn sm outline" data-restock="${p.id}">Restock</button></div>`; }).join("") || '<div class="pbody muted">No alerts. All products are above their thresholds.</div>'}
+        </div>
+      </div>
+      <div class="cols-2">
+        <div class="panel"><header><h3>${icon("hourglass", 18)} Pending pre-orders</h3><span class="spacer"></span><a class="small" href="#/preorders">View all</a></header>
+          ${db.preorders.filter((p) => p.status === "Pending").slice(0, 5).map((po) => { const p = S.product(po.productId); return `<div class="list-row"><div style="flex:1"><b class="small">${esc(p.name)}</b><div class="small muted">${esc(po.customerName)} · ${po.qty} cartons · ${dt(po.created)}</div></div>${badge("Stock " + p.stock)}</div>`; }).join("") || '<div class="pbody muted">No pending pre-orders.</div>'}</div>
+        <div class="panel"><header><h3>${icon("truck", 18)} Deliveries in progress</h3></header>
+          ${pendingDel.slice(0, 5).map((o) => { const v = o.delivery && db.vehicles.find((x) => x.id === o.delivery.vehicleId); return `<div class="list-row"><div style="flex:1"><b class="small">${o.id} · ${esc(o.customerName)}</b><div class="small muted">${esc(o.address || "")}</div></div>${v ? `<span class="badge info">${esc(v.reg)}</span>` : badge("Needs vehicle")}</div>`; }).join("") || '<div class="pbody muted">No open deliveries.</div>'}</div>
+      </div>`);
+    bindRestock(u);
+  }
+
+  function bindRestock(u) { root.querySelectorAll("[data-restock]").forEach((b) => (b.onclick = () => restockModal(u, b.dataset.restock))); }
+  function restockModal(u, productId) {
+    const db = S.load(); const p = S.product(productId);
+    const pend = db.preorders.filter((x) => x.productId === p.id && x.status === "Pending");
+    modal("Record restock", `<div class="stack"><div class="row">${thumb(p).replace('class="thumb"', 'class="thumb" style="width:48px;height:52px;border-radius:8px;overflow:hidden;display:grid;place-items:center;background:#eee"')}<div><b>${esc(p.name)}</b><div class="small muted">${esc(p.pack)} · now ${p.stock} cartons · threshold ${p.threshold}</div></div></div>
+      <div class="field"><label>Cartons received</label><input class="input" id="rq" type="number" min="1" value="${Math.max(p.threshold * 2 - p.stock, 50)}"></div>
+      <div class="field"><label>Supplier / delivery note reference</label><input class="input" id="rr" placeholder="e.g. GRN-2026-118"></div>
+      ${pend.length ? `<div class="note">${icon("hourglass", 14)} ${pend.length} pending pre-order(s) for ${pend.reduce((s, x) => s + x.qty, 0)} cartons will be turned into orders automatically, oldest first.</div>` : ""}
+      <div class="err"></div></div>`,
+      [["Cancel", "outline", () => true], ["Save restock", "", (m) => { const r = S.restock(p.id, parseInt(m.querySelector("#rq").value, 10), u.id, m.querySelector("#rr").value.trim()); toast(`Stock updated to ${r.product.stock} cartons` + (r.fulfilled.length ? ` · ${r.fulfilled.length} pre-order(s) fulfilled` : "")); render(); }]]);
+  }
+
+  function newOrder(u) {
+    const db = S.load(); let lines = []; let q = ""; let catF = "";
+    const draw = () => {
+      const res = db.products.filter((p) => (!catF || p.cat === catF) && (!q || p.name.toLowerCase().includes(q.toLowerCase()))).slice(0, 60);
+      const priced = lines.map((l) => S.lineFor(S.product(l.productId), l.qty));
+      const total = priced.reduce((s, l) => s + l.subtotal, 0);
+      $("#pos").innerHTML = `<div class="panel"><header><h3>Products</h3><span class="spacer"></span></header>
+        <div class="pbody" style="display:flex;gap:10px;flex-wrap:wrap"><input class="input" id="pq" placeholder="Search product name…" value="${esc(q)}" style="flex:1;min-width:200px"><select class="input" id="pc" style="width:auto"><option value="">All categories</option>${window.YAO_CATEGORIES.map((c) => `<option ${c === catF ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></div>
+        <div class="results">${res.map((p) => `<div class="prod-row">${thumb(p)}<div style="flex:1;min-width:0"><b class="small">${esc(p.name)}</b><div class="small muted">${esc(p.pack)} · W ${fmt(p.w)} · R ${fmt(p.r)}</div></div>${p.stock === 0 ? badge("Out of stock") : `<span class="small muted">${p.stock} ctns</span>`}<button class="btn sm ${p.stock === 0 ? "outline" : ""}" data-pick="${p.id}" ${p.w == null && p.r == null ? "disabled" : ""}>${p.stock === 0 ? "Pre-order" : "Add"}</button></div>`).join("")}</div></div>
+      <div class="panel"><header><h3>Order details</h3></header><div class="pbody stack">
+        <div class="field"><label>Order source</label><div class="role-tabs"><button type="button" class="on" data-src="Phone">Phone</button><button type="button" data-src="Walk-in">Walk-in</button><button type="button" data-src="WhatsApp">WhatsApp</button></div></div>
+        <div class="field"><label>Customer / business name</label><input class="input" id="cn" placeholder="e.g. Osu Lounge & Bar"></div>
+        <div class="field"><label>Phone</label><input class="input" id="cp" placeholder="024 000 0000"></div>
+        <div>${priced.length ? priced.map((l) => `<div class="row" style="padding:8px 0;border-bottom:1px solid var(--line)"><div style="flex:1;min-width:0"><b class="small">${esc(l.name)}</b><div class="small muted">${fmt(l.unit)} · <span class="badge ${l.tier === "Wholesale" ? "info" : "neutral"}">${l.tier}</span></div></div><div class="qty"><button data-d="-1" data-id="${l.productId}">−</button><input value="${l.qty}" data-qi="${l.productId}"><button data-d="1" data-id="${l.productId}">+</button></div><b class="small" style="width:90px;text-align:right">${fmt(l.subtotal)}</b></div>`).join("") : '<div class="muted small">Add products from the list.</div>'}</div>
+        <div class="row"><span class="badge info">${priced.length ? S.orderType(priced) : "—"}</span><span class="spacer"></span><b style="font-size:20px">${fmt(total)}</b></div>
+        <div class="field"><label>Fulfilment</label><select class="input" id="ff"><option>Pickup</option><option>Delivery</option></select></div>
+        <div class="field hidden" id="addrf"><label>Delivery address</label><input class="input" id="fa"></div>
+        <div class="field"><label>Payment method</label><select class="input" id="pm"><option>Cash</option><option>MoMo</option><option>Bank transfer</option><option>Bank cheque</option></select></div>
+        <div class="small muted" id="pmn"></div>
+        <div class="err"></div>
+        <button class="btn block" id="save" ${priced.length ? "" : "disabled"}>Save order</button></div></div>`;
+      $("#pq").oninput = (e) => { q = e.target.value; draw(); const i = $("#pq"); i.focus(); i.setSelectionRange(q.length, q.length); };
+      $("#pc").onchange = (e) => { catF = e.target.value; draw(); };
+      root.querySelectorAll("[data-pick]").forEach((b) => (b.onclick = () => { const p = S.product(b.dataset.pick); if (p.stock === 0) return preorderModal(u, p); const l = lines.find((x) => x.productId === p.id); if (l) l.qty = Math.min(p.stock, l.qty + 1); else lines.push({ productId: p.id, qty: 1 }); draw(); }));
+      root.querySelectorAll("[data-d]").forEach((b) => (b.onclick = () => { const l = lines.find((x) => x.productId === b.dataset.id); const p = S.product(l.productId); l.qty = Math.min(p.stock, l.qty + Number(b.dataset.d)); lines = lines.filter((x) => x.qty > 0); draw(); }));
+      root.querySelectorAll("[data-qi]").forEach((i) => (i.onchange = () => { const l = lines.find((x) => x.productId === i.dataset.qi); const p = S.product(l.productId); l.qty = Math.min(p.stock, Math.max(0, parseInt(i.value, 10) || 0)); if (l.qty < (parseInt(i.value, 10) || 0)) toast(`Only ${p.stock} cartons in stock`); lines = lines.filter((x) => x.qty > 0); draw(); }));
+      let src = "Phone"; root.querySelectorAll("[data-src]").forEach((b) => (b.onclick = () => { src = b.dataset.src; root.querySelectorAll("[data-src]").forEach((x) => x.classList.toggle("on", x === b)); }));
+      $("#ff").onchange = (e) => $("#addrf").classList.toggle("hidden", e.target.value !== "Delivery");
+      $("#pm").onchange = (e) => { $("#pmn").textContent = e.target.value === "Bank cheque" ? "The order stays Pending until the cheque has cleared (record it under Payments)." : ""; };
+      $("#save").onclick = () => {
+        try {
+          const name = $("#cn").value.trim(); if (!name) throw new Error("Enter the customer or business name.");
+          const o = S.placeOrder({ customerName: name, phone: $("#cp").value.trim(), source: src, items: lines, fulfilment: $("#ff").value, address: $("#fa").value.trim(), method: $("#pm").value, userId: u.id });
+          toast(`Order ${o.id} saved`); location.hash = "#/orders/" + o.id;
+        } catch (e) { root.querySelector(".err").innerHTML = `<div class="form-error">${esc(e.message)}</div>`; }
+      };
+    };
+    shell(u, "new-order", "New order", "Record a phone, WhatsApp or walk-in order", `<div class="pos" id="pos"></div>`);
+    draw();
+  }
+
+  function preorderModal(u, p) {
+    modal("Pre-order: " + esc(p.name), `<div class="stack"><div class="note warn">This product is out of stock. The pre-order becomes an order automatically when a restock is recorded.</div>
+      <div class="field"><label>Customer / business name</label><input class="input" id="pn"></div><div class="field"><label>Phone</label><input class="input" id="pp"></div>
+      <div class="field"><label>Cartons</label><input class="input" id="pqty" type="number" min="1" value="1"></div><div class="err"></div></div>`,
+      [["Cancel", "outline", () => true], ["Save pre-order", "", (m) => { const n = m.querySelector("#pn").value.trim(); if (!n) throw new Error("Enter the customer name."); const r = S.createPreOrder({ customerName: n, phone: m.querySelector("#pp").value.trim(), productId: p.id, qty: parseInt(m.querySelector("#pqty").value, 10) || 1, userId: u.id }); toast(`Pre-order ${r.po.id} saved`); }]]);
+  }
+
+  function orders(u, r) {
+    if (r.parts[1]) return orderDetail(u, r.parts[1]);
+    const db = S.load(); const st = r.params.get("status") || "", src = r.params.get("source") || "";
+    const list = db.orders.filter((o) => (!st || (st === "open" ? !/Delivered|Collected|Cancelled/.test(o.status) : o.status === st)) && (!src || o.source === src));
+    const qs = (k, v) => { const p = new URLSearchParams(r.params); if (v) p.set(k, v); else p.delete(k); return "#/orders?" + p; };
+    shell(u, "orders", "Orders", `${db.orders.length} orders · online, phone, WhatsApp, walk-in and pre-order`, `
+      <div class="filters-bar"><select class="input" id="fs"><option value="">All statuses</option><option value="open" ${st === "open" ? "selected" : ""}>Open orders</option>${["Received", "Awaiting payment", "Being prepared", "Ready for pickup", "Out for delivery", "Delivered", "Collected", "Cancelled"].map((s) => `<option ${s === st ? "selected" : ""}>${s}</option>`).join("")}</select>
+        <select class="input" id="fsrc"><option value="">All sources</option>${["Online", "Phone", "WhatsApp", "Walk-in", "Pre-order"].map((s) => `<option ${s === src ? "selected" : ""}>${s}</option>`).join("")}</select><span class="spacer"></span><a class="btn" href="#/new-order">${icon("plus", 16)} New order</a></div>
+      <div class="table-wrap"><table class="table"><thead><tr><th>Order</th><th>Date</th><th>Customer</th><th>Source</th><th>Type</th><th>Fulfilment</th><th>Payment</th><th>Status</th><th class="num">Total</th></tr></thead><tbody>
+      ${list.map((o) => `<tr><td><a href="#/orders/${o.id}"><b>${o.id}</b></a></td><td>${dt(o.created)}</td><td>${esc(o.customerName)}<div class="small muted">${esc(o.phone || "")}</div></td><td>${esc(o.source)}</td><td>${esc(o.orderType)}</td><td>${esc(o.fulfilment)}</td><td>${esc(o.payment.method)}<div>${badge(o.payment.status)}</div></td><td>${badge(o.status)}</td><td class="num"><b>${fmt(o.total)}</b></td></tr>`).join("") || '<tr><td colspan="9" class="muted">No orders match.</td></tr>'}
+      </tbody></table></div>`);
+    $("#fs").onchange = (e) => (location.hash = qs("status", e.target.value)); $("#fsrc").onchange = (e) => (location.hash = qs("source", e.target.value));
+  }
+
+  function orderDetail(u, id) {
+    const db = S.load(); const o = db.orders.find((x) => x.id === id); if (!o) return shell(u, "orders", "Order not found", "", '<a href="#/orders">Back to orders</a>');
+    const v = o.delivery && db.vehicles.find((x) => x.id === o.delivery.vehicleId);
+    const next = o.fulfilment === "Delivery" ? ["Received", "Being prepared", "Out for delivery", "Delivered", "Cancelled"] : ["Received", "Being prepared", "Ready for pickup", "Collected", "Cancelled"];
+    shell(u, "orders", "Order " + o.id, `${esc(o.source)} order · ${dt(o.created)}${o.createdBy ? " · recorded by " + esc(userName(o.createdBy)) : ""}`, `
+      <div class="cols-2" style="margin-top:0">
+        <div class="panel"><header><h3>Items</h3><span class="spacer"></span><span class="badge info">${esc(o.orderType)}</span></header>
+          <div class="table-wrap" style="border:0;border-radius:0"><table class="table"><thead><tr><th>Product</th><th>Price tier</th><th class="num">Cartons</th><th class="num">Per carton</th><th class="num">Subtotal</th></tr></thead><tbody>
+          ${o.lines.map((l) => `<tr><td><b>${esc(l.name)}</b><div class="small muted">${esc(l.pack)}</div></td><td>${l.tier}</td><td class="num">${l.qty}</td><td class="num">${fmt(l.unit)}</td><td class="num">${fmt(l.subtotal)}</td></tr>`).join("")}
+          <tr><td colspan="4" class="num"><b>Total</b></td><td class="num"><b>${fmt(o.total)}</b></td></tr></tbody></table></div></div>
+        <div class="stack">
+          <div class="panel"><header><h3>Customer</h3></header><div class="pbody small">${esc(o.customerName)}<br>${esc(o.phone || "")}<br>${o.fulfilment === "Delivery" ? icon("truck", 14) + " Delivery to " + esc(o.address || "—") : icon("store", 14) + " Pickup at Tantra Hills"}</div></div>
+          <div class="panel"><header><h3>Status</h3><span class="spacer"></span>${badge(o.status)}</header><div class="pbody row wrap">${next.map((s) => `<button class="btn sm ${s === o.status ? "" : "outline"}" data-st="${s}" ${s === o.status ? "disabled" : ""}>${s}</button>`).join("")}</div></div>
+          <div class="panel"><header><h3>Payment</h3><span class="spacer"></span>${badge(o.payment.status)}</header><div class="pbody stack small"><div>Method: <b>${esc(o.payment.method)}</b>${o.payment.clearedAt ? ` · confirmed ${dt(o.payment.clearedAt)}` : ""}</div>
+            ${!/Cleared|Paid/.test(o.payment.status) ? `<button class="btn sm" id="pay">${o.payment.method === "Bank cheque" ? "Mark cheque as cleared" : "Confirm payment received"}</button>` : ""}</div></div>
+          ${o.fulfilment === "Delivery" ? `<div class="panel"><header><h3>Delivery</h3></header><div class="pbody small stack">${v ? `<div>Vehicle <b>${esc(v.reg)}</b> (${esc(v.desc)}) · driver ${esc(userName(o.delivery.driverId))}</div>` : '<div class="muted">No vehicle assigned yet.</div>'}
+            ${o.delivery && o.delivery.deliveredAt ? `<div>Delivered <b>${dt(o.delivery.deliveredAt)}</b> at <b>${esc(o.delivery.location)}</b>${o.delivery.receivedBy ? " · received by " + esc(o.delivery.receivedBy) : ""}</div>` : `<a class="btn sm outline" href="#/deliveries">Manage delivery</a>`}</div></div>` : ""}
+        </div></div>`);
+    root.querySelectorAll("[data-st]").forEach((b) => (b.onclick = () => { S.setOrderStatus(o.id, b.dataset.st, u.id); toast("Status updated"); render(); }));
+    const pay = $("#pay"); if (pay) pay.onclick = () => { S.confirmPayment(o.id, u.id); toast("Payment confirmed"); render(); };
+  }
+
+  function preorders(u) {
+    const db = S.load();
+    shell(u, "preorders", "Pre-orders", "Requests for out-of-stock products. Recording a restock fulfils them automatically, oldest first.", `
+      <div class="table-wrap"><table class="table"><thead><tr><th>Pre-order</th><th>Requested</th><th>Customer</th><th>Product</th><th class="num">Cartons</th><th class="num">In stock</th><th>Status</th><th></th></tr></thead><tbody>
+      ${db.preorders.map((po) => { const p = S.product(po.productId); return `<tr><td><b>${po.id}</b></td><td>${dt(po.created)}</td><td>${esc(po.customerName)}<div class="small muted">${esc(po.phone || "")}</div></td><td>${esc(p.name)}<div class="small muted">${esc(p.pack)}</div></td><td class="num">${po.qty}</td><td class="num">${p.stock}</td><td>${badge(po.status)}${po.orderId ? ` <a class="small" href="#/orders/${po.orderId}">${po.orderId}</a>` : ""}</td><td>${po.status === "Pending" ? `<button class="btn sm outline" data-restock="${p.id}">Record restock</button>` : ""}</td></tr>`; }).join("") || '<tr><td colspan="8" class="muted">No pre-orders.</td></tr>'}
+      </tbody></table></div>`);
+    bindRestock(u);
+  }
+
+  function stock(u, r) {
+    const db = S.load(); const q = (r.params.get("q") || "").toLowerCase(), cat = r.params.get("cat") || "", lvl = r.params.get("level") || "";
+    let list = db.products.filter((p) => (!q || p.name.toLowerCase().includes(q)) && (!cat || p.cat === cat));
+    if (lvl === "low") list = list.filter((p) => p.stock > 0 && p.stock <= p.threshold); if (lvl === "out") list = list.filter((p) => p.stock === 0);
+    const qs = (k, v) => { const p = new URLSearchParams(r.params); if (v) p.set(k, v); else p.delete(k); return "#/stock?" + p; };
+    const totalCtns = db.products.reduce((s, p) => s + p.stock, 0);
+    shell(u, "stock", "Stock", `${db.products.length} product lines · ${totalCtns.toLocaleString()} cartons in the main warehouse (demo figures)`, `
+      <div class="filters-bar"><form id="sq" class="search" style="flex:0 1 300px;background:#fff">${icon("search", 16)}<input value="${esc(r.params.get("q") || "")}" placeholder="Search products"></form>
+        <select class="input" id="sc"><option value="">All categories</option>${window.YAO_CATEGORIES.map((c) => `<option ${c === cat ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>
+        <select class="input" id="sl"><option value="">All stock levels</option><option value="low" ${lvl === "low" ? "selected" : ""}>Low stock</option><option value="out" ${lvl === "out" ? "selected" : ""}>Out of stock</option></select>
+        <span class="small muted">${list.length} shown</span></div>
+      <div class="table-wrap" style="max-height:calc(100vh - 230px)"><table class="table"><thead><tr><th>Product</th><th>Category</th><th>Pack</th><th class="num">Stock (ctns)</th><th class="num">Threshold</th><th>Level</th><th></th></tr></thead><tbody>
+      ${list.slice(0, 200).map((p) => `<tr><td><div class="row">${thumb(p).replace('class="thumb"', 'class="thumb" style="width:36px;height:40px;border-radius:6px;overflow:hidden;display:grid;place-items:center;background:#eee;font-size:10px;color:#999;flex:none"')}<b class="small">${esc(p.name)}</b></div></td><td class="small">${esc(p.cat)}</td><td class="small">${esc(p.pack)}</td><td class="num"><b>${p.stock}</b></td><td class="num">${p.threshold}</td><td>${p.stock === 0 ? badge("Out of stock") : p.stock <= p.threshold ? badge("Low stock") : badge("In stock")}</td><td style="white-space:nowrap"><button class="btn sm" data-restock="${p.id}">${icon("download", 14)} Restock</button> <button class="btn sm outline" data-adjust="${p.id}">Count</button></td></tr>`).join("")}
+      </tbody></table></div>${list.length > 200 ? '<p class="small muted">Showing the first 200. Use search or filters to narrow down.</p>' : ""}`);
+    $("#sq").onsubmit = (e) => { e.preventDefault(); location.hash = qs("q", $("#sq input").value.trim()); };
+    $("#sc").onchange = (e) => (location.hash = qs("cat", e.target.value)); $("#sl").onchange = (e) => (location.hash = qs("level", e.target.value));
+    bindRestock(u);
+    root.querySelectorAll("[data-adjust]").forEach((b) => (b.onclick = () => { const p = S.product(b.dataset.adjust); modal("Stock count correction", `<div class="stack"><b>${esc(p.name)}</b><div class="small muted">System shows ${p.stock} cartons. Enter the physical count.</div><div class="field"><label>Counted cartons</label><input class="input" id="cq" type="number" min="0" value="${p.stock}"></div><div class="field"><label>Reason</label><input class="input" id="cr" placeholder="e.g. Monthly stock take"></div><div class="err"></div></div>`, [["Cancel", "outline", () => true], ["Save count", "", (m) => { const n = parseInt(m.querySelector("#cq").value, 10); if (!(n >= 0)) throw new Error("Stock cannot be negative."); S.adjustStock(p.id, n, u.id, m.querySelector("#cr").value.trim() || "Count correction"); toast("Stock corrected"); render(); }]]); }));
+  }
+
+  function alerts(u) {
+    const db = S.load(); const open = db.alerts.filter((a) => !a.resolved);
+    shell(u, "alerts", "Low-stock alerts", `Raised when a product reaches its threshold (default ${db.settings.defaultThreshold} cartons). Resolved automatically after restock.`, `
+      <div class="table-wrap"><table class="table"><thead><tr><th>Product</th><th>Category</th><th class="num">Stock</th><th class="num">Threshold</th><th>Alert</th><th>Raised</th><th></th></tr></thead><tbody>
+      ${open.map((a) => { const p = S.product(a.productId); return `<tr><td><b>${esc(p.name)}</b><div class="small muted">${esc(p.pack)}</div></td><td class="small">${esc(p.cat)}</td><td class="num"><b>${p.stock}</b></td><td class="num">${p.threshold}</td><td>${badge(p.stock === 0 ? "Out of stock" : "Low stock")}</td><td>${dt(a.created)}</td><td><button class="btn sm" data-restock="${p.id}">Record restock</button></td></tr>`; }).join("") || '<tr><td colspan="7" class="muted">No open alerts.</td></tr>'}
+      </tbody></table></div>`);
+    bindRestock(u);
+  }
+
+  function activity(u) {
+    const db = S.load();
+    shell(u, "activity", "Stock activity", "Every stock change is time-stamped and linked to a user (NFR2)", `
+      <div class="table-wrap"><table class="table"><thead><tr><th>When</th><th>Product</th><th>Movement</th><th class="num">Change</th><th class="num">Stock after</th><th>By</th><th>Reference</th></tr></thead><tbody>
+      ${db.movements.slice(0, 150).map((m) => { const p = S.product(m.productId); return `<tr><td>${dt(m.at)}</td><td>${esc(p.name)}</td><td>${esc(m.type)}</td><td class="num" style="color:${m.qty < 0 ? "var(--danger)" : "var(--success)"};font-weight:700">${m.qty > 0 ? "+" : ""}${m.qty}</td><td class="num">${m.after}</td><td>${esc(userName(m.userId))}</td><td class="small">${esc(m.ref || "")}</td></tr>`; }).join("") || '<tr><td colspan="7" class="muted">No stock movements yet. Place an order or record a restock to see them here.</td></tr>'}
+      </tbody></table></div>`);
+  }
+
+  function payments(u, r) {
+    const db = S.load(); const f = r.params.get("f") || "pending";
+    const list = db.orders.filter((o) => (f === "pending" ? !/Cleared|Paid/.test(o.payment.status) : f === "cheques" ? o.payment.method === "Bank cheque" : true));
+    shell(u, "payments", "Payments", "Cash, MoMo, bank transfer and cheque. A cheque counts as paid only when it has cleared.", `
+      <div class="filters-bar">${[["pending", "Awaiting confirmation"], ["cheques", "All cheques"], ["all", "All payments"]].map(([k, l]) => `<a class="chip ${f === k ? "on" : ""}" href="#/payments?f=${k}">${l}</a>`).join("")}</div>
+      <div class="table-wrap"><table class="table"><thead><tr><th>Order</th><th>Customer</th><th>Method</th><th>Status</th><th>Confirmed</th><th class="num">Amount</th><th></th></tr></thead><tbody>
+      ${list.map((o) => `<tr><td><a href="#/orders/${o.id}"><b>${o.id}</b></a><div class="small muted">${dt(o.created)}</div></td><td>${esc(o.customerName)}</td><td>${esc(o.payment.method)}</td><td>${badge(o.payment.status)}</td><td class="small">${o.payment.clearedAt ? dt(o.payment.clearedAt) + (o.payment.confirmedBy ? " · " + esc(userName(o.payment.confirmedBy)) : "") : "—"}</td><td class="num"><b>${fmt(o.total)}</b></td><td>${!/Cleared|Paid/.test(o.payment.status) ? `<button class="btn sm" data-pay="${o.id}">${o.payment.method === "Bank cheque" ? "Mark cleared" : "Confirm received"}</button>` : ""}</td></tr>`).join("") || '<tr><td colspan="7" class="muted">Nothing awaiting confirmation.</td></tr>'}
+      </tbody></table></div>`);
+    root.querySelectorAll("[data-pay]").forEach((b) => (b.onclick = () => modal("Confirm payment", `<p>Confirm that payment for order <b>${b.dataset.pay}</b> has been received${/cleared/i.test(b.textContent) ? " and the cheque has cleared into the company account" : ""}?</p>`, [["Cancel", "outline", () => true], ["Confirm", "", () => { S.confirmPayment(b.dataset.pay, u.id); toast("Payment confirmed"); render(); }]])));
+  }
+
+  function deliveries(u) {
+    const db = S.load(); const drivers = db.users.filter((x) => x.role === "driver" && x.active);
+    const list = db.orders.filter((o) => o.fulfilment === "Delivery" && (u.role !== "driver" || (o.delivery && o.delivery.driverId === u.id)));
+    const open = list.filter((o) => o.status !== "Delivered" && o.status !== "Cancelled"), done = list.filter((o) => o.status === "Delivered");
+    const busy = new Set(db.orders.filter((o) => o.status === "Out for delivery" && o.delivery).map((o) => o.delivery.vehicleId));
+    const row = (o) => { const v = o.delivery && db.vehicles.find((x) => x.id === o.delivery.vehicleId); return `<tr><td><b>${o.id}</b><div class="small muted">${dt(o.created)}</div></td><td>${esc(o.customerName)}<div class="small muted">${esc(o.phone || "")}</div></td><td class="small">${esc(o.address || "—")}</td><td>${o.lines.reduce((s, l) => s + l.qty, 0)} ctns</td><td>${v ? `<b>${esc(v.reg)}</b><div class="small muted">${esc(userName(o.delivery.driverId))}</div>` : '<span class="muted small">Not assigned</span>'}</td><td>${o.delivery && o.delivery.deliveredAt ? `${dt(o.delivery.deliveredAt)}<div class="small muted">${esc(o.delivery.location)}</div>` : badge(o.status)}</td><td style="white-space:nowrap">${o.status === "Delivered" ? "" : `${u.role !== "driver" ? `<button class="btn sm outline" data-assign="${o.id}">${v ? "Change" : "Assign"} vehicle</button> ` : ""}${v ? `<button class="btn sm" data-deliver="${o.id}">Record delivery</button>` : ""}`}</td></tr>`; };
+    shell(u, "deliveries", u.role === "driver" ? "My deliveries" : "Deliveries", "Each delivery records the vehicle, the time delivered and the location delivered (FR8)", `
+      <div class="panel"><header><h3>Open deliveries</h3><span class="spacer"></span><span class="small muted">${open.length}</span></header><div class="table-wrap" style="border:0;border-radius:0"><table class="table"><thead><tr><th>Order</th><th>Customer</th><th>Address</th><th>Load</th><th>Vehicle / driver</th><th>Status</th><th></th></tr></thead><tbody>${open.map(row).join("") || '<tr><td colspan="7" class="muted">No open deliveries.</td></tr>'}</tbody></table></div></div>
+      <div class="panel" style="margin-top:20px"><header><h3>Delivered</h3></header><div class="table-wrap" style="border:0;border-radius:0"><table class="table"><thead><tr><th>Order</th><th>Customer</th><th>Address</th><th>Load</th><th>Vehicle / driver</th><th>Delivered</th><th></th></tr></thead><tbody>${done.map(row).join("") || '<tr><td colspan="7" class="muted">None yet.</td></tr>'}</tbody></table></div></div>
+      ${u.role !== "driver" ? `<div class="panel" style="margin-top:20px"><header><h3>Fleet (${db.vehicles.length} vehicles)</h3></header><div class="pbody" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px">${db.vehicles.map((v) => `<div class="card" style="padding:10px 12px"><b class="small">${esc(v.reg)}</b><div class="small muted">${esc(v.desc)}</div>${busy.has(v.id) ? badge("On delivery") : badge("Available")}</div>`).join("")}</div></div>` : ""}`);
+    root.querySelectorAll("[data-assign]").forEach((b) => (b.onclick = () => modal("Assign vehicle · " + b.dataset.assign, `<div class="stack"><div class="field"><label>Vehicle</label><select class="input" id="av">${db.vehicles.map((v) => `<option value="${v.id}">${esc(v.reg)} · ${esc(v.desc)}${busy.has(v.id) ? " (on delivery)" : ""}</option>`).join("")}</select></div><div class="field"><label>Driver</label><select class="input" id="ad">${drivers.map((d) => `<option value="${d.id}">${esc(d.name)}</option>`).join("")}</select></div><div class="err"></div></div>`, [["Cancel", "outline", () => true], ["Assign & dispatch", "", (m) => { S.assignDelivery(b.dataset.assign, m.querySelector("#av").value, m.querySelector("#ad").value, u.id); toast("Vehicle assigned · order out for delivery"); render(); }]])));
+    root.querySelectorAll("[data-deliver]").forEach((b) => (b.onclick = () => {
+      const o = db.orders.find((x) => x.id === b.dataset.deliver); const local = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+      const m = modal("Record delivery · " + o.id, `<div class="stack"><div class="field"><label>Time delivered</label><input class="input" id="dt" type="datetime-local" value="${local}"></div>
+        <div class="field"><label>Location delivered</label><div class="row"><input class="input" id="dl" value="${esc(o.address || "")}"><button type="button" class="btn outline sm" id="gps">${icon("crosshair", 14)} GPS</button></div><span class="small muted">Use GPS to attach the phone's coordinates (optional).</span></div>
+        <div class="field"><label>Received by</label><input class="input" id="dr" placeholder="Name of person who received the goods"></div><div class="err"></div></div>`,
+        [["Cancel", "outline", () => true], ["Save delivery", "", (mm) => { S.recordDelivery(o.id, { deliveredAt: new Date(mm.querySelector("#dt").value).toISOString(), location: mm.querySelector("#dl").value.trim(), receivedBy: mm.querySelector("#dr").value.trim() }, u.id); toast("Delivery recorded"); render(); }]]);
+      m.querySelector("#gps").onclick = () => { if (!navigator.geolocation) return toast("GPS not available on this device"); navigator.geolocation.getCurrentPosition((pos) => { const i = m.querySelector("#dl"); i.value = (i.value ? i.value + " · " : "") + pos.coords.latitude.toFixed(5) + ", " + pos.coords.longitude.toFixed(5); }, () => toast("Could not read location")); };
+    }));
+  }
+
+  function products(u, r) {
+    const db = S.load(); const q = (r.params.get("q") || "").toLowerCase(), flag = r.params.get("flag");
+    let list = db.products.filter((p) => !q || p.name.toLowerCase().includes(q)); if (flag) list = list.filter((p) => p.check || (p.w == null && p.r == null));
+    const flagged = db.products.filter((p) => p.check || (p.w == null && p.r == null)).length;
+    shell(u, "products", "Products & prices", "Wholesale and retail price per carton, and the low-stock threshold for each product", `
+      <div class="filters-bar"><form id="pq" class="search" style="flex:0 1 300px;background:#fff">${icon("search", 16)}<input value="${esc(r.params.get("q") || "")}" placeholder="Search products"></form>
+        <a class="chip ${!flag ? "on" : ""}" href="#/products">All (${db.products.length})</a><a class="chip ${flag ? "on" : ""}" href="#/products?flag=1">Prices to check (${flagged})</a><span class="spacer"></span><button class="btn" id="addp">${icon("plus", 16)} Add product</button></div>
+      <div class="table-wrap" style="max-height:calc(100vh - 230px)"><table class="table"><thead><tr><th>Product</th><th>Category</th><th>Pack</th><th class="num">Wholesale</th><th class="num">Retail</th><th class="num">Threshold</th><th>Note</th><th></th></tr></thead><tbody>
+      ${list.slice(0, 200).map((p) => `<tr><td><b class="small">${esc(p.name)}</b></td><td class="small">${esc(p.cat)}</td><td class="small">${esc(p.pack)}</td><td class="num">${fmt(p.w)}</td><td class="num">${fmt(p.r)}</td><td class="num">${p.threshold}</td><td>${p.check ? badge(p.check) : p.w == null && p.r == null ? badge("No price") : ""}</td><td><button class="btn sm outline" data-edit="${p.id}">${icon("edit", 14)} Edit</button></td></tr>`).join("")}
+      </tbody></table></div>`);
+    $("#pq").onsubmit = (e) => { e.preventDefault(); location.hash = "#/products?q=" + encodeURIComponent($("#pq input").value.trim()); };
+    const form = (p) => `<div class="stack"><div class="field"><label>Product name</label><input class="input" id="en" value="${esc(p.name || "")}"></div>
+      <div class="row"><div class="field" style="flex:1"><label>Category</label><select class="input" id="ec">${window.YAO_CATEGORIES.map((c) => `<option ${c === p.cat ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></div><div class="field" style="flex:1"><label>Pack size</label><input class="input" id="ek" value="${esc(p.pack || "")}" placeholder="e.g. 12 × 1 L"></div></div>
+      <div class="row"><div class="field" style="flex:1"><label>Wholesale per carton (GH₵)</label><input class="input" id="ew" type="number" step="0.01" value="${p.w ?? ""}"></div><div class="field" style="flex:1"><label>Retail per carton (GH₵)</label><input class="input" id="er" type="number" step="0.01" value="${p.r ?? ""}"></div></div>
+      <div class="field"><label>Low-stock threshold (cartons)</label><input class="input" id="et" type="number" min="0" value="${p.threshold ?? db.settings.defaultThreshold}"></div><div class="err"></div></div>`;
+    const read = (m) => { const w = m.querySelector("#ew").value, rr = m.querySelector("#er").value; const o = { name: m.querySelector("#en").value.trim(), cat: m.querySelector("#ec").value, pack: m.querySelector("#ek").value.trim(), w: w === "" ? null : Number(w), r: rr === "" ? null : Number(rr), threshold: parseInt(m.querySelector("#et").value, 10) || 0 }; if (!o.name) throw new Error("Enter a product name."); if (o.w != null && o.r != null && o.r < o.w) throw new Error("Retail price should not be lower than the wholesale price."); return o; };
+    root.querySelectorAll("[data-edit]").forEach((b) => (b.onclick = () => { const p = S.product(b.dataset.edit); modal("Edit product", form(p), [["Cancel", "outline", () => true], ["Save changes", "", (m) => { const o = read(m); o.check = null; S.updateProduct(p.id, o, u.id); toast("Product updated"); render(); }]]); }));
+    $("#addp").onclick = () => modal("Add product", form({}), [["Cancel", "outline", () => true], ["Add product", "", (m) => { S.addProduct(read(m), u.id); toast("Product added"); render(); }]]);
+  }
+
+  function users(u) {
+    const db = S.load(); const staff = db.users.filter((x) => x.type === "staff"); const custs = db.users.filter((x) => x.type === "customer");
+    shell(u, "users", "Users & settings", "Create staff logins, choose roles, reset passwords and set business rules", `
+      <div class="cols-2" style="margin-top:0">
+        <div class="panel"><header><h3>Staff accounts</h3><span class="spacer"></span><button class="btn sm" id="adduser">${icon("plus", 14)} Add user</button></header>
+          <div class="table-wrap" style="border:0;border-radius:0"><table class="table"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>
+          ${staff.map((s) => `<tr><td><b>${esc(s.name)}</b><div class="small muted">${esc(s.phone || "")}</div></td><td class="small">${esc(s.email)}</td><td>${ROLE_LABEL[s.role]}</td><td>${s.active ? badge("Active") : badge("Disabled")}</td><td style="white-space:nowrap"><button class="btn sm outline" data-reset="${s.id}">Reset password</button> ${s.id !== u.id ? `<button class="btn sm ${s.active ? "danger" : ""}" data-toggle="${s.id}">${s.active ? "Disable" : "Enable"}</button>` : ""}</td></tr>`).join("")}
+          </tbody></table></div></div>
+        <div class="stack">
+          <div class="panel"><header><h3>Business rules</h3></header><div class="pbody stack">
+            <div class="field"><label>Wholesale price applies from (cartons per product)</label><input class="input" id="wm" type="number" min="2" value="${db.settings.wholesaleMinCartons}"><span class="small muted">Retail = 1 to ${db.settings.wholesaleMinCartons - 1} cartons. Client to confirm whether exactly 3 is retail or wholesale (open issue OI1).</span></div>
+            <div class="field"><label>Default low-stock threshold (cartons)</label><input class="input" id="dtf" type="number" min="0" value="${db.settings.defaultThreshold}"><span class="small muted">Client proposal: 80 to 100. Each product can override it.</span></div>
+            <button class="btn" id="saveset">Save rules</button></div></div>
+          <div class="panel"><header><h3>Customer accounts</h3><span class="spacer"></span><span class="small muted">${custs.length}</span></header>${custs.map((c) => `<div class="list-row"><div style="flex:1"><b class="small">${esc(c.name)}</b><div class="small muted">${esc(c.business || "")} · ${esc(c.email)}</div></div></div>`).join("")}</div>
+          <div class="panel"><header><h3>Demo data</h3></header><div class="pbody stack"><span class="small muted">Reset all orders, stock and accounts to the starting demo state.</span><button class="btn danger" id="resetdb">Reset demo data</button></div></div>
+        </div></div>`);
+    $("#adduser").onclick = () => modal("Add staff user", `<div class="stack"><div class="field"><label>Full name</label><input class="input" id="un"></div><div class="field"><label>Email (used to sign in)</label><input class="input" id="ue" type="email"></div><div class="field"><label>Phone</label><input class="input" id="up"></div>
+      <div class="field"><label>Role</label><select class="input" id="ur"><option value="staff">Warehouse Staff</option><option value="driver">Driver</option><option value="admin">Admin (Manager)</option></select></div>
+      <div class="field"><label>Temporary password (min. 8 characters)</label><input class="input" id="uw" type="text"></div><div class="err"></div></div>`,
+      [["Cancel", "outline", () => true], ["Create user", "", (m) => { S.register({ type: "staff", role: m.querySelector("#ur").value, name: m.querySelector("#un").value, email: m.querySelector("#ue").value, phone: m.querySelector("#up").value, password: m.querySelector("#uw").value }).then(() => { toast("User created"); render(); }).catch((e) => toast(e.message)); }]]);
+    root.querySelectorAll("[data-reset]").forEach((b) => (b.onclick = () => modal("Reset password", `<div class="stack"><div class="field"><label>New temporary password</label><input class="input" id="np" type="text" minlength="8"></div><div class="err"></div></div>`, [["Cancel", "outline", () => true], ["Reset", "", (m) => { const v = m.querySelector("#np").value; if (v.length < 8) throw new Error("Use at least 8 characters."); S.setPassword(b.dataset.reset, v).then(() => toast("Password reset")); }]])));
+    root.querySelectorAll("[data-toggle]").forEach((b) => (b.onclick = () => { const d = S.load(); const x = d.users.find((y) => y.id === b.dataset.toggle); x.active = !x.active; S.save(d); render(); }));
+    $("#saveset").onclick = () => { const d = S.load(); d.settings.wholesaleMinCartons = Math.max(2, parseInt($("#wm").value, 10) || 4); d.settings.defaultThreshold = Math.max(0, parseInt($("#dtf").value, 10) || 0); S.save(d); toast("Rules saved"); render(); };
+    $("#resetdb").onclick = () => modal("Reset demo data?", "<p>This clears all demo orders, stock changes and new accounts. You will be signed out.</p>", [["Cancel", "outline", () => true], ["Reset", "danger", () => { S.reset().then(() => { location.hash = "#/login"; render(); }); }]]);
+  }
+
+  // ---------- router ----------
+  const PAGES = { dashboard, "new-order": newOrder, orders, preorders, stock, alerts, activity, payments, deliveries, products, users, settings: users };
+  function render() {
+    const u = S.currentUser("staff"); const r = route(); const page = r.parts[0];
+    if (!u) { if (page !== "login") history.replaceState(null, "", "#/login"); return loginPage(); }
+    const allowed = S.ROLE_PAGES[u.role];
+    if (!allowed.includes(page)) { location.hash = "#/" + allowed[0]; return; }
+    window.scrollTo(0, 0); PAGES[page](u, r);
+  }
+  window.addEventListener("hashchange", render);
+  window.addEventListener("storage", (e) => { if (e.key === "yao-proto-db-v1" && !document.querySelector(".modal-back")) render(); });
+  S.ready().then(render);
+})();
