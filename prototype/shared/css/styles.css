@@ -472,3 +472,19 @@ body.app { background: var(--surface); }
 .job { border: 1px solid var(--line); border-radius: 14px; padding: 16px; background: #fff; display: grid; gap: 10px; }
 .job.new { border: 2px solid var(--warning); }
 .big-num { font-size: 28px; font-weight: 800; color: var(--navy); }
+
+/* Every device: grid and flex children may shrink, so wide tables scroll inside their own box instead of widening the page */
+.app-shell > main, .cols-2 > *, .pos > *, .kpis > *, .acct-wrap > *, .cart-layout > *, .stack > * { min-width: 0; }
+.table-wrap { -webkit-overflow-scrolling: touch; max-width: 100%; }
+img, video { max-width: 100%; }
+@media (max-width: 860px) {
+  .topbar h1 { font-size: 19px; }
+  .panel header { flex-wrap: wrap; gap: 8px; }
+  .driver-row { flex-wrap: wrap; }
+  .job .btn { flex: 1 1 auto; }
+}
+@media (max-width: 520px) {
+  .content { padding: 12px; }
+  .filters-bar .input, .filters-bar .search { width: 100% !important; max-width: none !important; flex: 1 1 100%; }
+  .btn { white-space: normal; }
+}
