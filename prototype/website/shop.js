@@ -28,17 +28,30 @@
   const stockBadge = (p) => (p.stock === 0 ? '<span class="badge danger">Out of stock</span>' : '<span class="badge success">In stock</span>');
   const price = (p) => (p.r != null ? p.r : p.w);
   const initials = (n) => n.replace(/[^A-Za-z ]/g, "").split(" ").filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
-  const photo = (p) => { const u = S.photoUrl(p); return u ? `<img src="${u}" alt="${esc(p.name)}" loading="lazy">` : `<div class="noimg"><span class="initials">${esc(initials(p.name))}</span>Photo to be supplied</div>`; };
+  // Products without a photo get a tidy category picture instead of a gap.
+  const photo = (p) => { const u = S.photoUrl(p); return u ? `<img src="${u}" alt="${esc(p.name)}" loading="lazy">` : `<div class="noimg cat-art" data-cat="${esc(p.cat)}">${icon(window.CAT_ICONS[p.cat] || "package", 46)}<span class="initials">${esc(initials(p.name))}</span></div>`; };
+  const C = window.YaoCatalogue;
+  // Prices for the basket come from the server (quantity rule and offers).
+  async function priced(lines) {
+    if (!lines.length) return lines;
+    try {
+      const q = await C.quote(lines.map((l) => ({ productId: l.productId, qty: l.qty })));
+      lines.forEach((l, i) => { l.unit = q[i].unit; l.subtotal = q[i].subtotal; l.available = q[i].available; });
+    } catch (e) { lines.forEach((l) => { l.available = l.qty <= l.p.stock; }); }
+    return lines;
+  }
+  const offerOf = (p) => S.activeOffer(p);
+  const priceHtml = (p, big) => { const o = offerOf(p); const base = price(p); return o && base != null && o.price < base ? `<b class="${big ? "" : ""}">${fmt(o.price)}</b> <s class="muted">${fmt(base)}</s>` : `<b>${fmt(base)}</b>`; };
   const hasPrice = (p) => p.w != null || p.r != null;
 
   function card(p) {
     const oos = p.stock === 0;
     return `<article class="pcard">
-      <a class="ph" href="#/product/${p.id}">${photo(p)}${stockBadge(p)}</a>
+      <a class="ph" href="#/product/${p.id}">${photo(p)}${stockBadge(p)}${offerOf(p) ? `<span class="badge offer-badge">${esc(offerOf(p).label || "Offer")}</span>` : ""}</a>
       <div class="body">
         <a class="name" href="#/product/${p.id}">${esc(p.name)}</a>
         <span class="small muted">${esc(p.pack || "Carton")}</span>
-        ${hasPrice(p) ? `<div class="price"><b>${fmt(price(p))}</b> <span class="small muted">/ carton</span></div>` : '<div class="price small muted">Price on request</div>'}
+        ${hasPrice(p) ? `<div class="price">${priceHtml(p)} <span class="small muted">/ carton</span></div>` : '<div class="price small muted">Price on request</div>'}
         <span class="spacer"></span>
         ${!hasPrice(p) ? `<a class="btn outline block" href="${WA}" target="_blank" rel="noopener">${icon("message", 16)} Ask for price</a>` : oos ? `<a class="btn outline block" href="#/product/${p.id}">${icon("hourglass", 16)} Pre-order</a>` : `<button class="btn block" data-add="${p.id}">${icon("cart", 16)} Add</button>`}
       </div></article>`;
@@ -113,7 +126,7 @@
     const pick = (re) => db.products.find((p) => re.test(p.name) && hasPrice(p));
     const best = [/^Hennessy VS$/i, /Moet Nectar Rose/i, /Belaire Rare Rose/i, /JW Aged 18/i, /Jameson black barrel/i, /Glenfiddich 15/i, /Martel vsop/i, /Don Julio Anejo/i].map(pick).filter(Boolean);
     const everyday = [/MALTA GUINNESS \(GH\)/i, /Coke\/fante\/sprite Pet/i, /^Verna Water$/i, /CERES Ltr 100/i].map(pick).filter(Boolean);
-    const offer = (re, img, tag, title) => { const p = pick(re); return p ? `<a class="offer" href="#/product/${p.id}" style="background-image:url(${B}assets/photos/${img})"><div><span class="pill">${tag}</span><h3>${title}</h3><span>${fmt(price(p))} per carton</span></div></a>` : ""; };
+    const onOffer = db.products.filter((p) => offerOf(p) && hasPrice(p)).sort((a, b) => (b.photo ? 1 : 0) - (a.photo ? 1 : 0));
     const u = S.currentUser("customer");
     app.innerHTML = `
       <section class="hero"><div class="container">
@@ -126,8 +139,8 @@
       </div></section>
       <section class="section container"><div class="sec-head"><h2>Shop by category</h2></div>
         <div class="cats">${window.YAO_CATEGORIES.map((c) => `<a class="cat" href="#/shop?cat=${encodeURIComponent(c)}"><span class="ib">${icon(window.CAT_ICONS[c] || "package", 24)}</span><b>${esc(c)}</b></a>`).join("")}</div></section>
-      <section class="section container"><div class="sec-head"><h2>This week’s offers</h2><a href="#/shop?offers=1"><b>See all</b> ${icon("arrow", 16)}</a></div>
-        <div class="offers">${offer(/Belaire Rare Rose/i, "photo_1.jpg", "Festive season", "Luc Belaire Rosé")}${offer(/^Hennessy VS$/i, "photo_42.jpg", "Cognac", "Hennessy VS · 12 × 1 L")}${offer(/four cousins/i, "photo_51.jpg", "South African wine", "Four Cousins · 6 × 75 cl")}</div></section>
+${onOffer.length ? `<section class="section container"><div class="sec-head"><h2>${icon("tag", 22)} Offers</h2><a href="#/shop?offers=1"><b>See all</b> ${icon("arrow", 16)}</a></div>
+        <div class="products">${onOffer.slice(0, 4).map(card).join("")}</div></section>` : ""}
       <section class="section container"><div class="sec-head"><h2>Best sellers</h2><a href="#/shop"><b>See all</b> ${icon("arrow", 16)}</a></div>
         <div class="products">${best.map(card).join("")}</div></section>
       <section class="section container"><div class="sec-head"><h2>Everyday drinks</h2><a href="#/shop?cat=Soft%20Drinks"><b>See all</b> ${icon("arrow", 16)}</a></div>
@@ -142,7 +155,7 @@
     const db = S.load();
     const cat = r.params.get("cat") || "", q = (r.params.get("q") || "").toLowerCase(), stock = r.params.get("stock") || "", offers = r.params.get("offers"), sort = r.params.get("sort") || "";
     let list = db.products.filter((p) => (!cat || p.cat === cat) && (!q || (p.name + " " + p.cat + " " + p.sub).toLowerCase().includes(q)));
-    if (offers) list = list.filter((p) => /belaire|hennessy|four cousins|moet|jameson|malta/i.test(p.name) && hasPrice(p));
+    if (offers) list = list.filter((p) => offerOf(p) && hasPrice(p));
     if (stock === "in") list = list.filter((p) => p.stock > 0);
     const val = (p, d) => (hasPrice(p) ? price(p) : d);
     if (sort === "low") list.sort((a, b) => val(a, 1e12) - val(b, 1e12)); else if (sort === "high") list.sort((a, b) => val(b, -1) - val(a, -1)); else if (sort === "az") list.sort((a, b) => a.name.localeCompare(b.name)); else list.sort((a, b) => (b.photo ? 1 : 0) - (a.photo ? 1 : 0));
@@ -170,12 +183,14 @@
     let qty = 1;
     const related = db.products.filter((x) => x.cat === p.cat && x.id !== p.id && x.photo && hasPrice(x)).slice(0, 4);
     app.innerHTML = `<div class="container"><div class="crumbs" style="padding-top:18px"><a href="#/shop">Shop</a> › <a href="#/shop?cat=${encodeURIComponent(p.cat)}">${esc(p.cat)}</a></div>
-      <div class="pdp"><div class="main-img">${photo(p)}</div>
+      <div class="pdp"><div><div class="main-img" id="main-img">${photo(p)}</div>
+        ${(p.photos || []).length > 1 ? `<div class="gallery">${p.photos.map((x, i) => `<button class="${i === 0 ? "on" : ""}" data-ph="${esc(S.photoSrc(x))}" aria-label="Photo ${i + 1}"><img src="${esc(S.photoSrc(x))}" alt="" loading="lazy"></button>`).join("")}</div>` : ""}</div>
       <div class="stack">
         <div class="row wrap"><span class="small muted" style="font-weight:600;letter-spacing:.04em">${esc(p.cat.toUpperCase())}</span>${stockBadge(p)}</div>
         <h1 class="pdp-title">${esc(p.name)}</h1>
         <div class="muted">${esc(p.pack || "Carton")}</div>
-        ${hasPrice(p) ? `<div class="pdp-price"><b id="unit">${fmt(price(p))}</b> <span class="muted">per carton</span></div>
+        ${hasPrice(p) ? `${offerOf(p) ? `<div class="offer-note">${icon("tag", 16)} <b>${esc(offerOf(p).label || "Offer")}</b>${offerOf(p).ends ? ` · until ${new Date(offerOf(p).ends).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}` : ""}</div>` : ""}
+          <div class="pdp-price"><b id="unit">${fmt(offerOf(p) ? offerOf(p).price : price(p))}</b> ${offerOf(p) && price(p) > offerOf(p).price ? `<s class="muted">${fmt(price(p))}</s>` : ""} <span class="muted">per carton</span></div>
           <div class="buy-box">
             <div class="field"><label for="qty">Cartons</label><div class="qty big"><button id="minus" aria-label="One less">−</button><input id="qty" inputmode="numeric" value="${qty}" aria-label="Number of cartons"><button id="plus" aria-label="One more">+</button></div></div>
             <div><div class="small muted">Total</div><div id="subtotal" class="pdp-total"></div></div>
@@ -188,13 +203,17 @@
         </div>
       </div></div>
       ${related.length ? `<h2>You may also like</h2><div class="products" style="margin-bottom:56px">${related.map(card).join("")}</div>` : ""}</div>`;
+    app.querySelectorAll("[data-ph]").forEach((b) => (b.onclick = () => { $("#main-img").innerHTML = `<img src="${b.dataset.ph}" alt="${esc(p.name)}">`; app.querySelectorAll("[data-ph]").forEach((x) => x.classList.toggle("on", x === b)); }));
     if (!hasPrice(p)) return;
-    const update = () => {
+    let ticket = 0;
+    const update = async () => {
       qty = Math.max(1, Math.min(999, parseInt($("#qty").value, 10) || 1)); $("#qty").value = qty;
-      const u = S.unitPrice(p, qty);
-      $("#unit").textContent = fmt(u.price);
-      $("#subtotal").textContent = fmt(u.price * qty); $("#bb-total").textContent = fmt(u.price * qty);
-      const short = qty > p.stock;
+      const mine = ++ticket;
+      let q; try { q = (await C.quote([{ productId: p.id, qty }]))[0]; } catch (e) { const l = S.lineFor(p, qty); q = { unit: l.unit, subtotal: l.subtotal, available: qty <= p.stock }; }
+      if (mine !== ticket || !$("#unit")) return; // a newer quantity is on its way
+      $("#unit").textContent = fmt(q.unit);
+      $("#subtotal").textContent = fmt(q.subtotal); $("#bb-total").textContent = fmt(q.subtotal);
+      const short = p.stock > 0 && !q.available;
       $("#stock-msg").innerHTML = p.stock === 0 ? `<div class="note warn">${icon("hourglass", 16)} Out of stock. Pre-order now and we will contact you as soon as it is back.</div>` : short ? `<div class="note warn">We cannot supply ${qty} cartons right now. Lower the quantity, or pre-order and we will contact you when it is ready.</div>` : "";
       $("#actions").innerHTML = p.stock === 0 || short ? `<button class="btn big" id="preorder">${icon("hourglass", 16)} Pre-order ${qty} carton${qty > 1 ? "s" : ""}</button>` : `<button class="btn big" id="add">${icon("cart", 16)} Add to cart</button><button class="btn accent big" id="buy">Buy now</button>`;
       const a = $("#add"); if (a) a.onclick = () => { cart.add(p.id, qty); toast(`${qty} × ${p.name} added to cart`); };
@@ -218,13 +237,14 @@
       <div class="small muted">Any delivery charge is confirmed by our team before dispatch.</div>${extra}</div>`;
   }
 
-  function cartPage() {
-    const lines = cart.lines();
+  async function cartPage() {
+    const lines = await priced(cart.lines());
+    if (route().path !== "cart") return;
     if (!lines.length) { app.innerHTML = `<div class="container empty-page">${icon("cart", 40)}<h1>Your cart is empty</h1><p class="muted">Add drinks by the carton to get started.</p><a class="btn" href="#/shop">Start shopping</a></div>`; return; }
     const total = lines.reduce((s, l) => s + l.subtotal, 0);
     app.innerHTML = `<div class="container cart-layout"><div><h1>Your cart</h1>
       ${lines.map((l) => `<div class="cart-line"><a class="thumb" href="#/product/${l.p.id}">${photo(l.p)}</a>
-        <div class="cl-info"><a href="#/product/${l.p.id}"><b>${esc(l.name)}</b></a><div class="small muted">${esc(l.pack || "")}</div><div class="small">${fmt(l.unit)} per carton</div>${l.qty > l.p.stock ? `<div class="small" style="color:var(--danger)">Not enough in stock for this quantity. Lower it or pre-order from the product page.</div>` : ""}</div>
+        <div class="cl-info"><a href="#/product/${l.p.id}"><b>${esc(l.name)}</b></a><div class="small muted">${esc(l.pack || "")}</div><div class="small">${fmt(l.unit)} per carton</div>${l.available === false ? `<div class="small" style="color:var(--danger)">Not enough in stock for this quantity. Lower it or pre-order from the product page.</div>` : ""}</div>
         <div class="qty"><button data-q="${l.p.id}" data-d="-1" aria-label="One less">−</button><input value="${l.qty}" data-qi="${l.p.id}" inputmode="numeric" aria-label="Cartons"><button data-q="${l.p.id}" data-d="1" aria-label="One more">+</button></div>
         <div class="num cl-total"><b>${fmt(l.subtotal)}</b><button class="btn ghost sm" data-rm="${l.p.id}">${icon("x", 14)} Remove</button></div></div>`).join("")}
       <div class="row" style="margin-top:16px"><a class="btn outline" href="#/shop">Continue shopping</a></div></div>
@@ -235,10 +255,11 @@
     app.querySelectorAll("[data-rm]").forEach((b) => (b.onclick = () => { cart.qty(b.dataset.rm, 0); cartPage(); }));
   }
 
-  function checkout() {
+  async function checkout() {
     const u = S.currentUser("customer");
     if (!u) { sessionStorage.setItem("yao-after-login", "#/checkout"); location.hash = "#/login"; return; }
-    const lines = cart.lines(); if (!lines.length) { location.hash = "#/cart"; return; }
+    const lines = await priced(cart.lines()); if (!lines.length) { location.hash = "#/cart"; return; }
+    if (route().path !== "checkout") return;
     let fulfil = "Pickup", method = "MoMo";
     const draw = () => {
       app.innerHTML = `<div class="container cart-layout"><div class="stack"><h1>Checkout</h1>
@@ -255,13 +276,20 @@
         <div>${summaryBox(lines, `<button class="btn block big" id="place" style="margin-top:16px">Place order</button>`)}</div></div>`;
       app.querySelectorAll('[name="f"]').forEach((i) => (i.onchange = () => { fulfil = i.value; draw(); }));
       app.querySelectorAll('[name="m"]').forEach((i) => (i.onchange = () => { method = i.value; draw(); }));
-      $("#place").onclick = () => {
+      $("#place").onclick = async (ev) => {
+        const btn = ev.currentTarget;
         try {
           const address = fulfil === "Delivery" ? $("#addr").value.trim() : null;
           if (fulfil === "Delivery" && !address) throw new Error("Please enter a delivery address.");
-          const o = S.placeOrder({ customer: u, source: "Online", items: lines.map((l) => ({ productId: l.productId, qty: l.qty })), fulfilment: fulfil, address, method });
-          cart.clear(); location.hash = "#/order/" + o.id + "?new=1";
-        } catch (e) { $("#err").innerHTML = `<div class="form-error">${esc(e.message)}</div>`; }
+          btn.disabled = true; btn.textContent = "Placing order…";
+          const fresh = await priced(cart.lines()); // latest prices and stock
+          const short = fresh.find((l) => l.available === false);
+          if (short) throw new Error(`We do not have enough ${short.name} for that quantity right now. Lower the quantity in your cart, or pre-order it.`);
+          const items = fresh.map((l) => ({ productId: l.productId, qty: l.qty, unit: l.unit }));
+          const stockRef = await C.reserve(items); // takes the stock on the server (all or nothing)
+          const o = S.placeOrder({ customer: u, source: "Online", items, fulfilment: fulfil, address, method, stockRef });
+          cart.clear(); C.sync("website"); location.hash = "#/order/" + o.id + "?new=1";
+        } catch (e) { btn.disabled = false; btn.textContent = "Place order"; $("#err").innerHTML = `<div class="form-error">${esc(e.message)}</div>`; }
       };
     };
     draw();
@@ -283,7 +311,7 @@
       <div class="row wrap"><a class="btn" href="#/account">My orders</a><a class="btn outline" href="#/shop">Keep shopping</a>${/Received|Awaiting payment/.test(o.status) ? '<button class="btn ghost" id="cancel-order">Cancel this order</button>' : ""}</div></div>
       <div>${summaryBox(o.lines)}</div></div>`;
     const c = $("#cancel-order");
-    if (c) c.onclick = () => { if (!confirm("Cancel order " + o.id + "?")) return; try { S.cancelOrder(o.id, u.id); toast("Order " + o.id + " cancelled."); go(); } catch (err) { toast(err.message); } };
+    if (c) c.onclick = () => { if (!confirm("Cancel order " + o.id + "?")) return; try { S.cancelOrder(o.id, u.id); C.release(o.stockRef).catch(() => {}); toast("Order " + o.id + " cancelled."); go(); } catch (err) { toast(err.message); } };
   }
 
   function authPage(mode) {
@@ -417,5 +445,5 @@
   });
   window.addEventListener("hashchange", go);
   window.addEventListener("yao-db", () => renderHeader());
-  S.ready().then(() => (window.YaoAuth ? YaoAuth.init("website") : null)).then(() => { renderFooter(); go(); });
+  S.ready().then(() => (window.YaoAuth ? YaoAuth.init("website") : null)).then(() => C.sync("website")).then(() => { renderFooter(); go(); });
 })();

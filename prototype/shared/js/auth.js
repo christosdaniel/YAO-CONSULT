@@ -164,5 +164,5 @@
   if (enabled) Object.assign(S, { login: serial(login), register: serial(register), logout, changePassword: serial(changePassword), requestReset, updateProfile, authMode: "supabase" });
   else S.authMode = "local";
 
-  window.YaoAuth = { enabled, init, setNewPassword: serial(setNewPassword), listAccounts, setActive, adminSetPassword, loginRecords, sbIdOf, APP_OF };
+  window.YaoAuth = { enabled, client: () => client, init, setNewPassword: serial(setNewPassword), listAccounts, setActive, adminSetPassword, loginRecords, sbIdOf, APP_OF };
 })();

@@ -43,6 +43,17 @@ PHOTO_RULES = [
 ]
 
 
+# Extra photos of the same brand, shown as a gallery on the product page.
+GALLERY = {
+    38: [64, 39, 42], 12: [43, 48], 8: [20, 16, 21], 17: [60, 30], 28: [30],
+    37: [49, 2], 45: [37, 2], 58: [31], 6: [24], 7: [29],
+}
+
+
+def photos_for(main):
+    return [main] + GALLERY.get(main, []) if main else []
+
+
 def money(v):
     v = (v or "").strip().replace(",", "")
     if not v:
@@ -102,6 +113,7 @@ def main():
             "bottle": (r.get("Per-bottle price noted on sheet (GHS)") or "").strip() or None,
             "check": check or None,
             "photo": photo_for(name),
+            "photos": photos_for(photo_for(name)),
             "stock": demo_stock(i),
             "threshold": 80,
         })

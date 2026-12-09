@@ -23,22 +23,24 @@ The customer website shows each drink's price per carton, but none of the compan
 
 That information stays in the company web app.
 
-In this prototype both apps keep their data in the same browser (localStorage) so that a demo order flows from one to the other. In the real system the website will call a public API that returns only customer-safe fields, and the company app will use a separate, staff-only API.
+The website never downloads these figures. It reads the catalogue through `get_catalogue()`, which returns only the name, pack, one display price, any offer, *in stock yes/no* and photos. The cart and checkout ask `quote()` for prices, so the quantity rule is applied on the server without being shown.
 
 ## How to open each system
 
 The two systems are separate: different addresses, different sign-in pages, separate sessions. Signing out of one does not sign you out of the other, and an account only works in its own system.
 
-| System | Who | Address | Accounts |
+| System | Who | Address | Sign in with |
 |---|---|---|---|
-| **Customer website** | Customers | https://christosdaniel.github.io/YAO-CONSULT/ | Customers create their own account on the website |
-| **Company web app** | Admin, warehouse staff, drivers | https://christosdaniel.github.io/YAO-CONSULT/company/ | Only an admin creates these, under *Users & settings* |
+| **Customer website** | Customers | https://christosdaniel.github.io/YAO-CONSULT/ | `kofi@example.com` / `demo1234`, or create an account |
+| **Company web app** | Admin, warehouse staff, drivers | https://christosdaniel.github.io/YAO-CONSULT/company/ | `admin@yao.demo` / `admin123` (staff and driver accounts below) |
 
-- Give customers only the website address. The company address is not linked from the website. Bookmark it on the warehouse PCs and phones.
+**Step 1: turn on GitHub Pages (once).** On GitHub open the repository → **Settings → Pages**. Under *Build and deployment*, pick *Deploy from a branch*. Then pick branch `claude/great-curie-hvv7pr` and folder `/ (root)`, and press **Save**. After a minute or two, both addresses above work.
+
+**Step 2: open each one in its own tab** (or on its own device). Give customers only the website address; the company address is not linked from it. Bookmark the company address on the warehouse PCs and phones.
+
 - A customer account cannot sign in to the company web app, and a staff account cannot sign in to the website. Both are shown "Email or password is incorrect", and the attempt is recorded.
-- Without the live site, open `prototype/website/index.html` or `prototype/company/index.html` from the folder.
-
-The live addresses work once GitHub Pages is turned on for the branch: *Settings → Pages → Deploy from a branch → `claude/great-curie-hvv7pr`, folder `/ (root)`*.
+- To test both as one person, open the website in one tab and the company app in another. Both can be signed in at the same time.
+- **Without GitHub Pages:** download the repository (*Code → Download ZIP*), unzip it, and double-click `prototype/website/index.html` or `prototype/company/index.html`. Both still connect to Supabase.
 
 ## Accounts and sign-in records (Supabase)
 
@@ -60,7 +62,34 @@ Security is set in the database (row-level security):
 - Only an active admin can see every account and record, create staff accounts, reset staff passwords or disable an account.
 - Nobody can make themself staff or change their own role.
 
-The database setup is in `supabase/migrations/`, and the demo accounts are in `supabase/seed.sql`. The connection settings are in `prototype/shared/js/config.js`. The key there is the public *publishable* key, which is safe in a web page. Orders, stock and deliveries are still demo data kept in the browser.
+The database setup is in `supabase/migrations/`, and the demo accounts are in `supabase/seed.sql`. The connection settings are in `prototype/shared/js/config.js`. The key there is the public *publishable* key, which is safe in a web page.
+
+## Stock, offers and product photos (Supabase)
+
+The 527 products, their stock, offers and photos are stored in Supabase. A change made on one company PC is therefore seen on every other PC and on the website.
+
+| Table / function | What it holds or does | Who can use it |
+|---|---|---|
+| `products` | Name, pack, wholesale and retail price, threshold, **stock**, photos | Staff read and edit; the website cannot read this table |
+| `offers` | Offer price, label shown on the website, start and end date | Admin and staff create and end offers |
+| `stock_movements` | Every stock change: product, +/− cartons, reason, reference, user, time | Staff read; written only by the functions below |
+| `settings` | Wholesale from N cartons, default low-stock threshold | Admin |
+| `adjust_stock()` | Restock, count correction, phone and walk-in orders | Admin and staff. Stock can never go below zero |
+| `reserve_stock()` / `release_stock()` | Takes stock when a customer places an online order (all lines or none), and returns it on cancel | Signed-in customers |
+| `get_catalogue()` / `quote()` | Customer-safe catalogue and prices (see above) | Anyone |
+| Storage bucket `product-photos` | Uploaded photos (resized to 1200 px in the browser) | Public to view; admin and staff upload or remove |
+
+**In the company web app:**
+
+- **Stock:** *Restock* and *Count* update Supabase straight away and appear in *Stock activity* with your name. *Photos* opens the product's photos.
+- **Offers** (new page): *New offer* → pick the product → enter the offer price or a % off → set the label (e.g. "Christmas deal") and the dates → *Save offer*. The website then shows the offer badge, the offer price and the normal price crossed out, and lists the product under *Offers*. Press *End offer* to go back to the normal price. If the wholesale price for a large order is lower, the customer gets the lower price.
+- **Products & prices:** edit prices and thresholds, add products and manage photos. The photo window lets you upload one or more pictures (from a phone camera too), choose the main one and remove others.
+
+**Photos supplied:** all 64 photos from `alcohol.zip` have been checked. 108 products have a photo, and 48 of them have several (the product page shows a gallery). The remaining photos are duplicates or show drinks that are not on the price list. Products without a photo show a picture for their category until one is uploaded.
+
+**Database changes deploy automatically.** The Supabase project is connected to this repository (Supabase → Settings → Integrations → GitHub; production branch `claude/great-curie-hvv7pr`). New files in `supabase/migrations/` are applied when they are pushed. Each file name starts with the version already recorded in the database, so the existing files are not run twice.
+
+Orders, pre-orders, payments and deliveries are still demo data kept in each browser. The next step is to move them to Supabase in the same way.
 
 ### One-time settings in the Supabase dashboard
 
@@ -106,10 +135,10 @@ New customers can register on the website. The admin creates staff, driver and a
 | FR12 Phone and in-person orders | **New order** (Phone / Walk-in / WhatsApp) |
 | FR13 Payment method and status; cheque Pending until cleared | Checkout; staff **Payments** → *Mark cleared* |
 | FR14 Contact details | Website header, footer and Help page: phone and WhatsApp 0244 099 138, email paulmensah@yahoo.com |
-| FR15 Admin manages products and prices | **Products & prices** (add / edit, flagged prices to check) |
+| FR15 Admin manages products and prices | **Products & prices** (add / edit, flagged prices to check, photos) and **Offers** (special prices shown on the website) |
 | FR16 Role-based access | Sidebar and pages differ for Admin, Staff and Driver |
 | NFR1 Hashed passwords | Supabase Auth (bcrypt). Offline demo mode: salted SHA-256 |
-| NFR2 Stock never below zero | Enforced in `store.js` (`moveStock`) |
+| NFR2 Stock never below zero | Enforced in the database (`stock >= 0`, `adjust_stock`, `reserve_stock`) and in `store.js` |
 | NFR3 Phone and desktop browsers | Both parts are responsive. Website tested at 360, 390, 768, 1024 and 1440 px wide, with a bottom menu, sticky *Add to cart* and *Checkout* bars on phones |
 | Confidentiality | The website hides stock levels, pricing rules, product totals and fleet details (see above) |
 
@@ -132,9 +161,10 @@ prototype/
     js/icons.js       line icons
     js/config.js      Supabase project address and publishable key
     js/auth.js        sign-in through Supabase + sign-in records
+    js/catalogue.js   products, stock, offers and photos through Supabase
     js/vendor/        supabase-js 2.120 (MIT)
     assets/           client logo and product photos (alcohol.zip)
-supabase/             database migration (accounts, sign-in records, security rules) and demo accounts
+supabase/             database migrations (accounts, sign-in records, products, stock, offers, photos, security rules) and demo accounts
 docs/                 product catalogue CSV, photo index CSV, use case & sequence diagrams (draw.io)
 tools/build_data.py   regenerates prototype/shared/js/data.js from the catalogue CSV
 ```
@@ -151,7 +181,7 @@ It contains the brand colour variables, the components (buttons, badges, product
 
 - **Stock figures are demo values.** The client's sheet has a blank quantity column (OI6).
 - Prices come from the client price list dated 28/02/2026. 37 lines have no carton price and show *Price on request*. Lines flagged for a price check are listed under **Products & prices → Prices to check**.
-- Products without a supplied photo show a placeholder. Photos of non-alcoholic products are still to come from the client.
+- Products without a supplied photo show a category picture. Photos of non-alcoholic products are still to come from the client. Staff can upload them under *Products & prices → Photos*.
 - Still to confirm with the client:
   - whether exactly 3 cartons is retail or wholesale (OI1)
   - the low-stock threshold (OI3)

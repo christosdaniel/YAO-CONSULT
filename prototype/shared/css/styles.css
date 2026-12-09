@@ -418,3 +418,23 @@ body.app { background: var(--surface); }
   .products { grid-template-columns: repeat(3, 1fr); gap: 16px; }
   .site-head .main { gap: 16px; }
 }
+/* company app: product photos */
+.photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px; }
+.photo-grid figure { margin: 0; display: grid; gap: 6px; justify-items: start; }
+.photo-grid img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); }
+
+/* Offers, gallery and category pictures */
+.pcard .ph .offer-badge { left: auto; right: 12px; background: var(--danger); color: #fff; }
+.pcard .ph .offer-badge::before { display: none; }
+.price s, .pdp-price s { font-size: .85em; margin-left: 4px; }
+.offer-note { display: inline-flex; align-items: center; gap: 6px; background: var(--danger-50); color: var(--danger); border-radius: 999px; padding: 5px 12px; font-size: 13px; margin-bottom: 8px; }
+.gallery { display: flex; gap: 8px; margin-top: 10px; overflow-x: auto; }
+.gallery button { flex: 0 0 64px; height: 64px; border-radius: 12px; overflow: hidden; border: 2px solid transparent; padding: 0; background: #eeeef6; cursor: pointer; }
+.gallery button.on { border-color: var(--navy); }
+.gallery img { width: 100%; height: 100%; object-fit: cover; }
+.noimg.cat-art { color: #9a9ac0; background: linear-gradient(160deg, #f1f1fa, #e3e3f1); }
+.noimg.cat-art .initials { font-size: 18px; letter-spacing: 1px; }
+.noimg.cat-art[data-cat*="Wine"] { background: linear-gradient(160deg, #f8eef2, #ecdbe3); color: #a0627a; }
+.noimg.cat-art[data-cat*="Beer"] { background: linear-gradient(160deg, #fbf4e4, #f0e3c4); color: #a88540; }
+.noimg.cat-art[data-cat*="Soft"], .noimg.cat-art[data-cat*="Juice"], .noimg.cat-art[data-cat*="Water"] { background: linear-gradient(160deg, #eaf6ee, #d6ecdd); color: #4f9467; }
+.pdp .main-img { width: 100%; }

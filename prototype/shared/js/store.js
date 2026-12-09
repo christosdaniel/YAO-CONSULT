@@ -53,7 +53,7 @@
     const db = {
       version: 1, created: nowISO(),
       settings: { wholesaleMinCartons: 4, defaultThreshold: 80, openingHours: "8:00 am – 6:30 pm", phone: "0244 099 138" },
-      products, users, vehicles: VEHICLES, orders: [], preorders: [], movements: [], alerts: [], deliveries: [], notifications: [],
+      products, users, vehicles: VEHICLES, offers: [], orders: [], preorders: [], movements: [], alerts: [], deliveries: [], notifications: [],
     };
     // A few historic orders so dashboards are not empty.
     const kofi = users[3], ama = users[1], kwame = users[2];
@@ -82,21 +82,52 @@
     return db;
   }
 
+  // Other layers (catalogue.js) listen to stock changes here.
+  const hooks = {};
+
   // ---------- persistence ----------
   let cache = null;
   function load() { if (cache) return cache; try { cache = JSON.parse(localStorage.getItem(KEY)); } catch (e) { cache = null; } return cache; }
   function save(db) { cache = db; localStorage.setItem(KEY, JSON.stringify(db)); window.dispatchEvent(new Event("yao-db")); }
-  async function ready() { return load() || (await seed()); }
+  async function ready() {
+    const db = load(); if (!db) return seed();
+    if (!db.offers) { db.offers = []; save(db); } // data saved by an older version
+    return db;
+  }
   async function reset() { localStorage.removeItem(KEY); Object.values(SESSION_KEYS).forEach((k) => localStorage.removeItem(k)); cache = null; return seed(); }
   window.addEventListener("storage", (e) => { if (e.key === KEY) { cache = null; window.dispatchEvent(new Event("yao-db")); } });
 
   // ---------- pricing rules (Strategy: change in one place, OI1) ----------
   function unitPrice(db, p, qty) {
     const wholesale = qty >= db.settings.wholesaleMinCartons;
-    const price = wholesale ? p.w : p.r;
-    return { price: price != null ? price : p.w != null ? p.w : p.r, tier: wholesale ? "Wholesale" : "Retail" };
+    let price = wholesale ? p.w : p.r; if (price == null) price = p.w != null ? p.w : p.r;
+    let tier = wholesale ? "Wholesale" : "Retail";
+    const off = activeOffer(p);
+    if (off && (price == null || off.price < price)) { price = off.price; tier = "Offer"; }
+    return { price, tier };
   }
-  function lineFor(db, p, qty) { const u = unitPrice(db, p, qty); return { productId: p.id, name: p.name, pack: p.pack, qty, unit: u.price || 0, tier: u.tier, subtotal: (u.price || 0) * qty }; }
+  function lineFor(db, p, qty, unit) { const u = unit != null ? { price: unit, tier: "Quoted" } : unitPrice(db, p, qty); return { productId: p.id, name: p.name, pack: p.pack, qty, unit: u.price || 0, tier: u.tier, subtotal: (u.price || 0) * qty }; }
+
+  // ---------- offers ----------
+  const today = () => new Date().toISOString().slice(0, 10);
+  function activeOffer(p) { const o = p && p.offer; if (!o) return null; const t = today(); return (!o.starts || o.starts <= t) && (!o.ends || o.ends >= t) ? o : null; }
+  // Each product carries its cheapest running offer as p.offer.
+  function refreshOffers(db) {
+    const t = today(); db.offers = db.offers || [];
+    db.products.forEach((p) => {
+      const best = db.offers.filter((o) => o.productId === p.id && o.active && (!o.starts || o.starts <= t) && (!o.ends || o.ends >= t)).sort((a, b) => a.price - b.price)[0];
+      p.offer = best ? { id: best.id, price: best.price, label: best.label, starts: best.starts, ends: best.ends } : null;
+    });
+  }
+  function addOffer({ productId, price, label, starts, ends }, userId) {
+    const db = load(); const p = product(db, productId);
+    if (!p) throw new Error("Choose a product.");
+    price = Number(price); if (!(price > 0)) throw new Error("Enter the offer price per carton.");
+    if (ends && starts && ends < starts) throw new Error("The end date is before the start date.");
+    const o = { id: uid("OF"), productId, price, label: (label || "Offer").trim() || "Offer", starts: starts || today(), ends: ends || null, active: true, createdBy: userId, created: nowISO() };
+    (db.offers = db.offers || []).unshift(o); refreshOffers(db); save(db); return o;
+  }
+  function endOffer(id) { const db = load(); const o = (db.offers || []).find((x) => String(x.id) === String(id)); if (o) { o.active = false; refreshOffers(db); save(db); } return o; }
   function orderType(lines) { if (lines.length > 1) return "Bulk"; return lines[0] ? lines[0].tier : "Retail"; }
 
   // ---------- auth ----------
@@ -153,8 +184,8 @@
 
   // FR16: what each role may open in the company web app.
   const ROLE_PAGES = {
-    admin: ["dashboard", "new-order", "orders", "preorders", "stock", "alerts", "payments", "deliveries", "products", "users", "logins", "activity", "settings"],
-    staff: ["dashboard", "new-order", "orders", "preorders", "stock", "alerts", "payments", "deliveries", "activity"],
+    admin: ["dashboard", "new-order", "orders", "preorders", "stock", "offers", "alerts", "payments", "deliveries", "products", "users", "logins", "activity", "settings"],
+    staff: ["dashboard", "new-order", "orders", "preorders", "stock", "offers", "alerts", "payments", "deliveries", "activity"],
     driver: ["deliveries"],
   };
 
@@ -165,6 +196,7 @@
     if (next < 0) throw new Error(`Not enough stock for ${p.name} (${p.stock} cartons left).`); // NFR2
     p.stock = next;
     db.movements.unshift({ id: uid("M"), productId: p.id, type, qty: delta, after: next, userId: userId || null, ref: ref || null, at: nowISO() });
+    if (hooks.onStock) hooks.onStock({ productId: p.id, delta, type, ref: ref || null });
     checkThreshold(db, p);
   }
   function checkThreshold(db, p) {
@@ -177,19 +209,20 @@
   }
 
   // ---------- orders (OrderService) ----------
-  function placeOrder({ customer, customerName, phone, source, items, fulfilment, address, method, userId, notes }) {
+  function placeOrder({ customer, customerName, phone, source, items, fulfilment, address, method, userId, notes, stockRef }) {
     const db = load();
     if (!items.length) throw new Error("The order has no items.");
     const lines = items.map(({ productId, qty }) => {
       const p = product(db, productId);
       if (!p) throw new Error("Unknown product.");
-      if (qty > p.stock) throw new Error(source === "Online" ? `We do not have enough ${p.name} for that quantity right now. Reduce the quantity or pre-order it.` : `Only ${p.stock} cartons of ${p.name} in stock. Reduce the quantity or pre-order it.`);
-      return lineFor(db, p, qty);
+      if (!stockRef && qty > p.stock) throw new Error(source === "Online" ? `We do not have enough ${p.name} for that quantity right now. Reduce the quantity or pre-order it.` : `Only ${p.stock} cartons of ${p.name} in stock. Reduce the quantity or pre-order it.`);
+      return lineFor(db, p, qty, items.find((x) => x.productId === productId).unit);
     });
     const id = "YC-" + (1840 + db.orders.length);
     lines.forEach((l) => moveStock(db, product(db, l.productId), -l.qty, "Order out", userId || (customer && customer.id), id));
     const payStatus = method === "Bank cheque" ? "Pending clearance" : method === "Cash" ? "Pay on " + (fulfilment === "Delivery" ? "delivery" : "pickup") : "Awaiting confirmation";
     const o = { id, customerId: customer ? customer.id : null, customerName: customer ? customer.business || customer.name : customerName, phone: customer ? customer.phone : phone, source, createdBy: userId || null, lines, total: lines.reduce((s, l) => s + l.subtotal, 0), orderType: orderType(lines), fulfilment, address: fulfilment === "Delivery" ? address : null, payment: { method, status: payStatus, clearedAt: null }, status: method === "Bank cheque" ? "Awaiting payment" : "Received", notes: notes || "", created: nowISO() };
+    if (stockRef) o.stockRef = stockRef;
     db.orders.unshift(o); save(db); return o;
   }
   function setOrderStatus(orderId, status, userId) {
@@ -269,12 +302,17 @@
     db.products.push(p); checkThreshold(db, p); save(db); return p;
   }
 
+  // A photo is a bundled photo number or a full URL (uploaded photos).
+  function photoSrc(x, base) { if (x == null || x === "") return null; x = String(x); return /^https?:/.test(x) ? x : `${base || window.YAO_BASE || ""}assets/photos/photo_${x}.jpg`; }
+
   window.YaoStore = {
     ready, reset, load, save, fmt, esc, dt, uid,
     unitPrice: (p, q) => unitPrice(load(), p, q), lineFor: (p, q) => lineFor(load(), p, q), orderType,
     register, login, logout, currentUser, setPassword, changePassword, requestReset, resetPassword, updateProfile, ROLE_PAGES,
     product: (id) => product(load(), id), placeOrder, setOrderStatus, cancelOrder, cancelPreOrder, confirmPayment, createPreOrder, restock, adjustStock,
     assignDelivery, recordDelivery, updateProduct, addProduct,
-    photoUrl: (p, base) => (p && p.photo ? `${base || window.YAO_BASE || ""}assets/photos/photo_${p.photo}.jpg` : null),
+    photoUrl: (p, base) => photoSrc(p && (p.photos && p.photos.length ? p.photos[0] : p.photo), base),
+    photoSrc: (x, base) => photoSrc(x, base),
+    activeOffer, refreshOffers, addOffer, endOffer, hooks,
   };
 })();

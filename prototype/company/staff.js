@@ -4,6 +4,7 @@
 (function () {
   "use strict";
   const B = window.YAO_BASE || "";
+  const C = window.YaoCatalogue;
   const S = window.YaoStore, $ = (s, el = document) => el.querySelector(s), esc = S.esc, fmt = S.fmt, dt = S.dt;
   const root = $("#root");
   const ROLE_LABEL = { admin: "Admin (Manager)", staff: "Warehouse Staff", driver: "Driver" };
@@ -44,7 +45,7 @@
     root.querySelectorAll("[data-demo]").forEach((b) => (b.onclick = () => { const [e, p] = b.dataset.demo.split("|"); f.email.value = e; f.password.value = p; root.querySelectorAll("[data-demo]").forEach((x) => x.classList.toggle("on", x === b)); }));
     f.onsubmit = async (e) => {
       e.preventDefault();
-      try { const u = await S.login("staff", f.email.value, f.password.value); location.hash = "#/" + S.ROLE_PAGES[u.role][0]; render(); }
+      try { const u = await S.login("staff", f.email.value, f.password.value); await C.sync("company"); location.hash = "#/" + S.ROLE_PAGES[u.role][0]; render(); }
       catch (err) { $("#err").innerHTML = `<div class="form-error">${esc(err.message)}</div>`; }
     };
   }
@@ -111,7 +112,7 @@
   // ---------- shell ----------
   const NAV = [
     ["OPERATIONS"], ["dashboard", "chart", "Dashboard"], ["new-order", "plus", "New order"], ["orders", "list", "Orders"], ["preorders", "hourglass", "Pre-orders"],
-    ["WAREHOUSE"], ["stock", "package", "Stock"], ["alerts", "alert", "Low-stock alerts"], ["activity", "history", "Stock activity"],
+    ["WAREHOUSE"], ["stock", "package", "Stock"], ["offers", "tag", "Offers"], ["alerts", "alert", "Low-stock alerts"], ["activity", "history", "Stock activity"],
     ["FINANCE & FLEET"], ["payments", "wallet", "Payments"], ["deliveries", "truck", "Deliveries"],
     ["ADMIN"], ["products", "tag", "Products & prices"], ["users", "users", "Users & settings"], ["logins", "lock", "Sign-in records"],
   ];
@@ -291,11 +292,11 @@
         <select class="input" id="sl"><option value="">All stock levels</option><option value="low" ${lvl === "low" ? "selected" : ""}>Low stock</option><option value="out" ${lvl === "out" ? "selected" : ""}>Out of stock</option></select>
         <span class="small muted">${list.length} shown</span></div>
       <div class="table-wrap" style="max-height:calc(100vh - 230px)"><table class="table"><thead><tr><th>Product</th><th>Category</th><th>Pack</th><th class="num">Stock (ctns)</th><th class="num">Threshold</th><th>Level</th><th></th></tr></thead><tbody>
-      ${list.slice(0, 200).map((p) => `<tr><td><div class="row">${thumb(p).replace('class="thumb"', 'class="thumb" style="width:36px;height:40px;border-radius:6px;overflow:hidden;display:grid;place-items:center;background:#eee;font-size:10px;color:#999;flex:none"')}<b class="small">${esc(p.name)}</b></div></td><td class="small">${esc(p.cat)}</td><td class="small">${esc(p.pack)}</td><td class="num"><b>${p.stock}</b></td><td class="num">${p.threshold}</td><td>${p.stock === 0 ? badge("Out of stock") : p.stock <= p.threshold ? badge("Low stock") : badge("In stock")}</td><td style="white-space:nowrap"><button class="btn sm" data-restock="${p.id}">${icon("download", 14)} Restock</button> <button class="btn sm outline" data-adjust="${p.id}">Count</button></td></tr>`).join("")}
+      ${list.slice(0, 200).map((p) => `<tr><td><div class="row">${thumb(p).replace('class="thumb"', 'class="thumb" style="width:36px;height:40px;border-radius:6px;overflow:hidden;display:grid;place-items:center;background:#eee;font-size:10px;color:#999;flex:none"')}<b class="small">${esc(p.name)}</b></div></td><td class="small">${esc(p.cat)}</td><td class="small">${esc(p.pack)}</td><td class="num"><b>${p.stock}</b></td><td class="num">${p.threshold}</td><td>${p.stock === 0 ? badge("Out of stock") : p.stock <= p.threshold ? badge("Low stock") : badge("In stock")}</td><td style="white-space:nowrap"><button class="btn sm" data-restock="${p.id}">${icon("download", 14)} Restock</button> <button class="btn sm outline" data-adjust="${p.id}">Count</button> <button class="btn sm ghost" data-photos="${p.id}" title="Photos">${icon("image", 14)} Photos</button></td></tr>`).join("")}
       </tbody></table></div>${list.length > 200 ? '<p class="small muted">Showing the first 200. Use search or filters to narrow down.</p>' : ""}`);
     $("#sq").onsubmit = (e) => { e.preventDefault(); location.hash = qs("q", $("#sq input").value.trim()); };
     $("#sc").onchange = (e) => (location.hash = qs("cat", e.target.value)); $("#sl").onchange = (e) => (location.hash = qs("level", e.target.value));
-    bindRestock(u);
+    bindRestock(u); bindPhotos();
     root.querySelectorAll("[data-adjust]").forEach((b) => (b.onclick = () => { const p = S.product(b.dataset.adjust); modal("Stock count correction", `<div class="stack"><b>${esc(p.name)}</b><div class="small muted">System shows ${p.stock} cartons. Enter the physical count.</div><div class="field"><label>Counted cartons</label><input class="input" id="cq" type="number" min="0" value="${p.stock}"></div><div class="field"><label>Reason</label><input class="input" id="cr" placeholder="e.g. Monthly stock take"></div><div class="err"></div></div>`, [["Cancel", "outline", () => true], ["Save count", "", (m) => { const n = parseInt(m.querySelector("#cq").value, 10); if (!(n >= 0)) throw new Error("Stock cannot be negative."); S.adjustStock(p.id, n, u.id, m.querySelector("#cr").value.trim() || "Count correction"); toast("Stock corrected"); render(); }]]); }));
   }
 
@@ -356,7 +357,7 @@
       <div class="filters-bar"><form id="pq" class="search" style="flex:0 1 300px;background:#fff">${icon("search", 16)}<input value="${esc(r.params.get("q") || "")}" placeholder="Search products"></form>
         <a class="chip ${!flag ? "on" : ""}" href="#/products">All (${db.products.length})</a><a class="chip ${flag ? "on" : ""}" href="#/products?flag=1">Prices to check (${flagged})</a><span class="spacer"></span><button class="btn" id="addp">${icon("plus", 16)} Add product</button></div>
       <div class="table-wrap" style="max-height:calc(100vh - 230px)"><table class="table"><thead><tr><th>Product</th><th>Category</th><th>Pack</th><th class="num">Wholesale</th><th class="num">Retail</th><th class="num">Threshold</th><th>Note</th><th></th></tr></thead><tbody>
-      ${list.slice(0, 200).map((p) => `<tr><td><b class="small">${esc(p.name)}</b></td><td class="small">${esc(p.cat)}</td><td class="small">${esc(p.pack)}</td><td class="num">${fmt(p.w)}</td><td class="num">${fmt(p.r)}</td><td class="num">${p.threshold}</td><td>${p.check ? badge(p.check) : p.w == null && p.r == null ? badge("No price") : ""}</td><td><button class="btn sm outline" data-edit="${p.id}">${icon("edit", 14)} Edit</button></td></tr>`).join("")}
+      ${list.slice(0, 200).map((p) => `<tr><td><div class="row">${thumb(p).replace('class="thumb"', 'class="thumb" style="width:36px;height:40px;border-radius:6px;overflow:hidden;display:grid;place-items:center;background:#eee;font-size:10px;color:#999;flex:none"')}<b class="small">${esc(p.name)}</b>${p.offer ? ' <span class="badge success">Offer</span>' : ""}</div></td><td class="small">${esc(p.cat)}</td><td class="small">${esc(p.pack)}</td><td class="num">${fmt(p.w)}</td><td class="num">${fmt(p.r)}</td><td class="num">${p.threshold}</td><td>${p.check ? badge(p.check) : p.w == null && p.r == null ? badge("No price") : ""}</td><td style="white-space:nowrap"><button class="btn sm outline" data-edit="${p.id}">${icon("edit", 14)} Edit</button> <button class="btn sm ghost" data-photos="${p.id}">${icon("image", 14)} Photos</button></td></tr>`).join("")}
       </tbody></table></div>`);
     $("#pq").onsubmit = (e) => { e.preventDefault(); location.hash = "#/products?q=" + encodeURIComponent($("#pq input").value.trim()); };
     const form = (p) => `<div class="stack"><div class="field"><label>Product name</label><input class="input" id="en" value="${esc(p.name || "")}"></div>
@@ -364,8 +365,9 @@
       <div class="row"><div class="field" style="flex:1"><label>Wholesale per carton (GH₵)</label><input class="input" id="ew" type="number" step="0.01" value="${p.w ?? ""}"></div><div class="field" style="flex:1"><label>Retail per carton (GH₵)</label><input class="input" id="er" type="number" step="0.01" value="${p.r ?? ""}"></div></div>
       <div class="field"><label>Low-stock threshold (cartons)</label><input class="input" id="et" type="number" min="0" value="${p.threshold ?? db.settings.defaultThreshold}"></div><div class="err"></div></div>`;
     const read = (m) => { const w = m.querySelector("#ew").value, rr = m.querySelector("#er").value; const o = { name: m.querySelector("#en").value.trim(), cat: m.querySelector("#ec").value, pack: m.querySelector("#ek").value.trim(), w: w === "" ? null : Number(w), r: rr === "" ? null : Number(rr), threshold: parseInt(m.querySelector("#et").value, 10) || 0 }; if (!o.name) throw new Error("Enter a product name."); if (o.w != null && o.r != null && o.r < o.w) throw new Error("Retail price should not be lower than the wholesale price."); return o; };
-    root.querySelectorAll("[data-edit]").forEach((b) => (b.onclick = () => { const p = S.product(b.dataset.edit); modal("Edit product", form(p), [["Cancel", "outline", () => true], ["Save changes", "", (m) => { const o = read(m); o.check = null; S.updateProduct(p.id, o, u.id); toast("Product updated"); render(); }]]); }));
-    $("#addp").onclick = () => modal("Add product", form({}), [["Cancel", "outline", () => true], ["Add product", "", (m) => { S.addProduct(read(m), u.id); toast("Product added"); render(); }]]);
+    root.querySelectorAll("[data-edit]").forEach((b) => (b.onclick = () => { const p = S.product(b.dataset.edit); modal("Edit product", form(p), [["Cancel", "outline", () => true], ["Save changes", "", (m) => { const o = read(m); o.check = null; C.updateProduct(p.id, o, u.id).then(() => { toast("Product updated"); render(); }).catch((e) => { toast(e.message); C.sync().then(render); }); }]]); }));
+    $("#addp").onclick = () => modal("Add product", form({}), [["Cancel", "outline", () => true], ["Add product", "", (m) => { C.addProduct(read(m), u.id).then(() => { toast("Product added"); render(); }).catch((e) => toast(e.message)); }]]);
+    bindPhotos();
   }
 
   async function users(u) {
@@ -396,8 +398,58 @@
       [["Cancel", "outline", () => true], ["Create user", "", (m) => { S.register({ type: "staff", role: m.querySelector("#ur").value, name: m.querySelector("#un").value, email: m.querySelector("#ue").value, phone: m.querySelector("#up").value, password: m.querySelector("#uw").value }).then(() => { toast("User created"); render(); }).catch((e) => toast(e.message)); }]]);
     root.querySelectorAll("[data-reset]").forEach((b) => (b.onclick = () => modal("Reset password", `<div class="stack"><div class="field"><label>New temporary password</label><input class="input" id="np" type="text" minlength="8"></div><div class="err"></div></div>`, [["Cancel", "outline", () => true], ["Reset", "", (m) => { const v = m.querySelector("#np").value; if (v.length < 8) throw new Error("Use at least 8 characters."); (online ? YaoAuth.adminSetPassword(b.dataset.reset, v) : S.setPassword(b.dataset.reset, v)).then(() => toast("Password reset")).catch((e) => toast(e.message)); }]])));
     root.querySelectorAll("[data-toggle]").forEach((b) => (b.onclick = () => { if (online) { const x = staff.find((y) => y.id === b.dataset.toggle); YaoAuth.setActive(x.id, !x.active).then(render).catch((e) => toast(e.message)); return; } const d = S.load(); const x = d.users.find((y) => y.id === b.dataset.toggle); x.active = !x.active; S.save(d); render(); }));
-    $("#saveset").onclick = () => { const d = S.load(); d.settings.wholesaleMinCartons = Math.max(2, parseInt($("#wm").value, 10) || 4); d.settings.defaultThreshold = Math.max(0, parseInt($("#dtf").value, 10) || 0); S.save(d); toast("Rules saved"); render(); };
+    $("#saveset").onclick = () => { C.saveRules(Math.max(2, parseInt($("#wm").value, 10) || 4), Math.max(0, parseInt($("#dtf").value, 10) || 0)).then(() => { toast("Rules saved"); render(); }).catch((e) => toast(e.message)); };
     $("#resetdb").onclick = () => modal("Reset demo data?", "<p>This clears all demo orders, stock changes and new accounts. You will be signed out.</p>", [["Cancel", "outline", () => true], ["Reset", "danger", () => { S.reset().then(() => { location.hash = "#/login"; render(); }); }]]);
+  }
+
+  // ---------- product photos ----------
+  function bindPhotos() { root.querySelectorAll("[data-photos]").forEach((b) => (b.onclick = () => photosModal(b.dataset.photos))); }
+  function photosModal(id) {
+    const p = S.product(id); const list = () => (p.photos && p.photos.length ? p.photos : p.photo ? [p.photo] : []);
+    const body = () => `<div class="stack"><b>${esc(p.name)}</b><div class="small muted">The first photo is the main one on the website. JPG, PNG or WebP; large photos are resized automatically.</div>
+      <div class="photo-grid">${list().map((x, i) => `<figure><img src="${S.photoSrc(x)}" alt="">${i === 0 ? '<span class="badge success">Main</span>' : `<button class="btn sm outline" data-main="${i}">Make main</button>`}<button class="btn sm ghost" data-rm="${i}">${icon("x", 12)} Remove</button></figure>`).join("") || '<div class="muted small">No photos yet.</div>'}</div>
+      <label class="btn outline" style="align-self:flex-start">${icon("plus", 14)} Upload photo<input type="file" id="pf" accept="image/jpeg,image/png,image/webp" hidden></label><div class="err"></div></div>`;
+    const m = modal("Product photos", body(), [["Done", "", () => { render(); return true; }]]);
+    const wire = () => {
+      const redraw = () => { m.querySelector(".modal .body").innerHTML = body(); wire(); };
+      const save = (arr) => C.setPhotos(p.id, arr).then(() => { Object.assign(p, S.product(p.id)); redraw(); }).catch((e) => toast(e.message));
+      m.querySelectorAll("[data-main]").forEach((b) => (b.onclick = () => { const a = list().slice(); const [x] = a.splice(Number(b.dataset.main), 1); a.unshift(x); save(a); }));
+      m.querySelectorAll("[data-rm]").forEach((b) => (b.onclick = () => { if (!confirm("Remove this photo?")) return; const a = list().slice(); a.splice(Number(b.dataset.rm), 1); save(a); }));
+      m.querySelector("#pf").onchange = (e) => { const f = e.target.files[0]; if (!f) return; toast("Uploading…"); C.uploadPhoto(p.id, f).then(() => { Object.assign(p, S.product(p.id)); toast("Photo added"); redraw(); }).catch((er) => { m.querySelector(".err").innerHTML = `<div class="form-error">${esc(er.message)}</div>`; }); };
+    };
+    wire();
+  }
+
+  // ---------- offers ----------
+  function offers(u, r) {
+    const db = S.load(); const t = new Date().toISOString().slice(0, 10);
+    const list = (db.offers || []).filter((o) => o.active).map((o) => Object.assign({}, o, { p: S.product(o.productId) })).filter((o) => o.p);
+    const state = (o) => (o.starts && o.starts > t ? "Scheduled" : o.ends && o.ends < t ? "Ended" : "Running");
+    shell(u, "offers", "Offers", "Special prices shown on the customer website. The website shows the offer price and the normal price crossed out.", `
+      <div class="filters-bar"><span class="small muted">${list.length} offer${list.length === 1 ? "" : "s"}</span><span class="spacer"></span><button class="btn" id="addo">${icon("plus", 16)} New offer</button></div>
+      <div class="table-wrap"><table class="table"><thead><tr><th>Product</th><th>Label</th><th class="num">Normal (retail)</th><th class="num">Wholesale</th><th class="num">Offer price</th><th>From</th><th>Until</th><th>Status</th><th></th></tr></thead><tbody>
+      ${list.map((o) => `<tr><td><div class="row">${thumb(o.p).replace('class="thumb"', 'class="thumb" style="width:36px;height:40px;border-radius:6px;overflow:hidden;display:grid;place-items:center;background:#eee;font-size:10px;color:#999;flex:none"')}<b class="small">${esc(o.p.name)}</b></div></td><td>${esc(o.label)}</td><td class="num">${fmt(o.p.r)}</td><td class="num">${fmt(o.p.w)}</td><td class="num"><b>${fmt(o.price)}</b></td><td class="small">${o.starts || "—"}</td><td class="small">${o.ends || "No end date"}</td><td>${state(o) === "Running" ? '<span class="badge success">Running</span>' : `<span class="badge warning">${state(o)}</span>`}</td><td><button class="btn sm outline" data-end="${o.id}">End offer</button></td></tr>`).join("") || '<tr><td colspan="9" class="muted">No offers yet. Click <b>New offer</b> to put a product on offer.</td></tr>'}
+      </tbody></table></div>
+      <p class="small muted">An offer price applies to any quantity. If the wholesale price for a large order is lower, the customer gets the lower price.</p>`);
+    $("#addo").onclick = () => {
+      const m = modal("New offer", `<div class="stack">
+        <div class="field"><label>Product</label><input class="input" id="op" list="oplist" placeholder="Start typing a product name"><datalist id="oplist">${db.products.filter((p) => p.w != null || p.r != null).map((p) => `<option value="${esc(p.name)} · ${esc(p.pack)} [${p.id}]">`).join("")}</datalist><span class="small muted" id="oinfo"></span></div>
+        <div class="row"><div class="field" style="flex:1"><label>Offer price per carton (GH₵)</label><input class="input" id="oprice" type="number" step="0.01" min="0"></div><div class="field" style="flex:1"><label>Or % off the normal price</label><input class="input" id="opct" type="number" min="1" max="90" placeholder="e.g. 10"></div></div>
+        <div class="field"><label>Label shown on the website</label><input class="input" id="olabel" value="Special offer" maxlength="40"></div>
+        <div class="row"><div class="field" style="flex:1"><label>Starts</label><input class="input" id="ostart" type="date" value="${t}"></div><div class="field" style="flex:1"><label>Ends (optional)</label><input class="input" id="oend" type="date"></div></div>
+        <div class="err"></div></div>`,
+        [["Cancel", "outline", () => true], ["Save offer", "", (mm) => {
+          const p = pick(); if (!p) throw new Error("Choose a product from the list.");
+          const price = Number(mm.querySelector("#oprice").value); if (!(price > 0)) throw new Error("Enter the offer price, or a % off.");
+          if (p.r != null && price >= p.r) throw new Error("The offer price should be lower than the normal price (" + fmt(p.r) + ").");
+          C.addOffer({ productId: p.id, price, label: mm.querySelector("#olabel").value, starts: mm.querySelector("#ostart").value, ends: mm.querySelector("#oend").value }, u.id).then(() => { toast("Offer saved. It now shows on the website."); render(); }).catch((e) => toast(e.message));
+        }]]);
+      const pick = () => { const v = m.querySelector("#op").value; const id = (v.match(/\[(P\d+)\]$/) || [])[1]; return id ? S.product(id) : null; };
+      const pct = () => { const p = pick(), x = Number(m.querySelector("#opct").value); if (p && p.r != null && x > 0) m.querySelector("#oprice").value = (Math.round(p.r * (100 - x)) / 100).toFixed(2); };
+      m.querySelector("#op").oninput = () => { const p = pick(); m.querySelector("#oinfo").textContent = p ? `Normal price ${fmt(p.r)} · wholesale ${fmt(p.w)} · stock ${p.stock} cartons` : ""; pct(); };
+      m.querySelector("#opct").oninput = pct;
+    };
+    root.querySelectorAll("[data-end]").forEach((b) => (b.onclick = () => { if (!confirm("End this offer? The website goes back to the normal price.")) return; C.endOffer(b.dataset.end).then(() => { toast("Offer ended"); render(); }).catch((e) => toast(e.message)); }));
   }
 
   // Sign-in records for both systems, kept in Supabase (admin only).
@@ -421,7 +473,7 @@
   }
 
   // ---------- router ----------
-  const PAGES = { dashboard, "new-order": newOrder, orders, preorders, stock, alerts, activity, payments, deliveries, products, users, settings: users, logins };
+  const PAGES = { dashboard, "new-order": newOrder, orders, preorders, stock, alerts, activity, payments, deliveries, products, users, settings: users, logins, offers };
   function render() {
     const u = S.currentUser("staff"); const r = route(); const page = r.parts[0];
     if (page === "reset") return resetPage();
@@ -432,5 +484,9 @@
   }
   window.addEventListener("hashchange", render);
   window.addEventListener("storage", (e) => { if (e.key === "yao-proto-db-v1" && !document.querySelector(".modal-back")) render(); });
-  S.ready().then(() => (window.YaoAuth ? YaoAuth.init("company") : null)).then(render);
+  C.onMessage((msg) => toast(msg));
+  S.ready().then(() => (window.YaoAuth ? YaoAuth.init("company") : null)).then(() => C.sync("company")).then(render);
+  // pick up stock and offers changed on other computers when the tab is used again
+  let lastSync = Date.now();
+  window.addEventListener("focus", () => { if (Date.now() - lastSync < 30000 || document.querySelector(".modal-back") || !S.currentUser("staff")) return; lastSync = Date.now(); C.sync("company").then(render); });
 })();
