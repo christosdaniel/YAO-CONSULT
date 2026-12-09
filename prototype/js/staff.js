@@ -7,7 +7,7 @@
   const root = $("#root");
   const ROLE_LABEL = { admin: "Admin (Manager)", staff: "Warehouse Staff", driver: "Driver" };
 
-  function toast(msg) { const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2800); }
+  function toast(msg) { document.querySelectorAll(".toast").forEach((x) => x.remove()); const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2800); }
   function route() { const h = location.hash.replace(/^#\/?/, ""); const [path, qs] = h.split("?"); return { parts: (path || "").split("/"), params: new URLSearchParams(qs || "") }; }
   const tone = (s) => (/Delivered|Collected|Cleared|Paid|Fulfilled|In stock/.test(s) ? "success" : /Awaiting|Pending|Low|Pay on/.test(s) ? "warning" : /Out of stock|Cancelled/.test(s) ? "danger" : "info");
   const badge = (s) => `<span class="badge ${tone(s)}">${esc(s)}</span>`;
@@ -35,7 +35,7 @@
         <div class="field"><label>Password</label><input class="input" name="password" type="password" required autocomplete="current-password"></div>
         <div id="err"></div>
         <button class="btn block">${icon("lock", 16)} Sign in</button>
-        <div class="small muted">Forgot your password? Ask an administrator to reset it in Users & Settings.</div>
+        <div class="small muted"><a href="#/forgot">Forgot your password?</a> We send a reset code to your phone, or an administrator can reset it.</div>
         <div class="demo-box"><b>Demo accounts</b> (click to fill in):
           <div class="role-tabs" style="margin-top:8px"><button type="button" data-demo="admin@yao.demo|admin123">Admin</button><button type="button" data-demo="staff@yao.demo|staff123">Warehouse staff</button><button type="button" data-demo="driver@yao.demo|driver123">Driver</button></div></div>
         <a class="small" href="index.html">← Back to prototype home</a>
@@ -47,6 +47,49 @@
       try { const u = await S.login("staff", f.email.value, f.password.value); location.hash = "#/" + S.ROLE_PAGES[u.role][0]; render(); }
       catch (err) { $("#err").innerHTML = `<div class="form-error">${esc(err.message)}</div>`; }
     };
+  }
+
+  function forgotPage() {
+    let step = 1, email = "", sent = null;
+    const draw = () => {
+      root.innerHTML = `<div class="login-page"><div class="login-side"><span class="brand"><img src="assets/logo.png" alt="Yao Consult"></span>
+        <div><h1 style="font-size:40px">Reset your password</h1><p style="opacity:.85;font-size:17px;max-width:480px">Enter the email on your staff account. A 6-digit code is sent to the phone number on file.</p></div>
+        <div class="small" style="opacity:.7">If you no longer have that phone, ask an administrator to reset your password.</div></div>
+        <div class="login-form"><form id="fp">
+          <div><h1 style="margin:0">${step === 1 ? "Forgot password" : "Enter your code"}</h1><p class="muted" style="margin:6px 0 0"><a href="#/login">← Back to sign in</a></p></div>
+          ${step === 1 ? `<div class="field"><label>Email</label><input class="input" name="email" type="email" required value="${esc(email)}"></div><div id="err"></div><button class="btn block">Send reset code</button>`
+          : `<div class="demo-box"><b>Prototype:</b> the code would be sent by SMS to ${esc(sent.phone || "your phone")}. Your code is <b id="code">${sent.code}</b></div>
+            <div class="field"><label>6-digit code</label><input class="input" name="code" inputmode="numeric" maxlength="6" required></div>
+            <div class="field"><label>New password (8+ characters)</label><input class="input" name="password" type="password" minlength="8" required autocomplete="new-password"></div>
+            <div id="err"></div><button class="btn block">Set new password</button>`}
+        </form></div></div>`;
+      $("#fp").onsubmit = async (e) => {
+        e.preventDefault(); const d = Object.fromEntries(new FormData(e.target));
+        try {
+          if (step === 1) { email = d.email; sent = S.requestReset("staff", email); step = 2; draw(); }
+          else { await S.resetPassword("staff", email, d.code, d.password); toast("Password changed. Please sign in."); location.hash = "#/login"; }
+        } catch (err) { $("#err").innerHTML = `<div class="form-error">${esc(err.message)}</div>`; }
+      };
+    };
+    draw();
+  }
+
+  function myAccount(u) {
+    modal("My account", `<div class="stack">
+      <div class="field"><label>Name</label><input class="input" id="mn" value="${esc(u.name)}"></div>
+      <div class="field"><label>Phone (for reset codes)</label><input class="input" id="mp" value="${esc(u.phone || "")}"></div>
+      <div class="small muted">${esc(u.email)} · ${ROLE_LABEL[u.role]}</div>
+      <hr style="border:0;border-top:1px solid var(--line);width:100%">
+      <b>Change password</b>
+      <div class="field"><label>Current password</label><input class="input" id="mc" type="password" autocomplete="current-password"></div>
+      <div class="field"><label>New password (8+ characters)</label><input class="input" id="mw" type="password" autocomplete="new-password"></div>
+      <div class="err"></div></div>`,
+      [["Close", "outline", () => true], ["Save", "", (m) => {
+        S.updateProfile(u.id, { name: m.querySelector("#mn").value, phone: m.querySelector("#mp").value });
+        const c = m.querySelector("#mc").value, w = m.querySelector("#mw").value;
+        if (c || w) { S.changePassword(u.id, c, w).then(() => { toast("Details and password saved"); render(); }).catch((e) => { toast(e.message); }); }
+        else { toast("Details saved"); render(); }
+      }]]);
   }
 
   // ---------- shell ----------
@@ -70,13 +113,14 @@
     const items = []; let pendingSec = null;
     NAV.forEach((n) => { if (n.length === 1) { pendingSec = n[0]; return; } if (!allowed.includes(n[0])) return; if (pendingSec) { items.push(`<div class="sec">${pendingSec}</div>`); pendingSec = null; } const k = c[n[0]]; items.push(`<a class="nav ${page === n[0] ? "on" : ""}" href="#/${n[0]}">${icon(n[1], 18)} ${n[2]}${k ? `<span class="count ${n[0] === "alerts" ? "red" : ""}">${k}</span>` : ""}</a>`); });
     root.innerHTML = `<div class="app-shell"><aside class="sidebar" id="sb"><div class="brand"><img src="assets/logo.png" alt="Yao Consult"></div>${items.join("")}
-      <div class="me"><span class="avatar">${esc(u.name.split(" ").map((w) => w[0]).join("").slice(0, 2))}</span><div style="min-width:0"><div style="font-weight:600;font-size:13px">${esc(u.name)}</div><div class="small" style="opacity:.75">${ROLE_LABEL[u.role]}</div></div><span class="spacer"></span><button class="btn ghost sm" id="logout" title="Sign out" style="color:#fff">${icon("logout", 18)}</button></div></aside>
+      <div class="me"><button class="me-btn" id="me" title="My account"><span class="avatar">${esc(u.name.split(" ").map((w) => w[0]).join("").slice(0, 2))}</span><div style="min-width:0"><div style="font-weight:600;font-size:13px">${esc(u.name)}</div><div class="small" style="opacity:.75">${ROLE_LABEL[u.role]}</div></div></button><span class="spacer"></span><button class="btn ghost sm" id="logout" title="Sign out" style="color:#fff">${icon("logout", 18)}</button></div></aside>
       <main><div class="topbar"><button class="btn ghost sm menu-btn" id="menu">${icon("menu", 22)}</button><div><h1>${title}</h1><div class="small muted">${sub || ""}</div></div><span class="spacer"></span>
         ${u.role !== "driver" ? `<form class="search" id="gs" style="flex:0 1 320px">${icon("search", 16)}<input placeholder="Search product or order no."></form>` : ""}
         <span class="date small" style="border:1px solid var(--line);border-radius:9px;padding:8px 12px">${icon("clock", 14)} ${new Date().toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" })}</span>
         ${allowed.includes("alerts") ? `<a class="bell" href="#/alerts" title="Low-stock alerts">${icon("bell", 18)}${c.alerts ? `<span class="n">${c.alerts}</span>` : ""}</a>` : ""}</div>
       <div class="content">${html}</div></main></div>`;
     $("#logout").onclick = () => { S.logout("staff"); location.hash = "#/login"; render(); };
+    $("#me").onclick = () => myAccount(u);
     $("#menu").onclick = () => $("#sb").classList.toggle("open");
     const gs = $("#gs"); if (gs) gs.onsubmit = (e) => { e.preventDefault(); const q = gs.querySelector("input").value.trim(); location.hash = /^YC-/i.test(q) ? "#/orders/" + q.toUpperCase() : "#/stock?q=" + encodeURIComponent(q); };
   }
@@ -206,7 +250,7 @@
           ${o.fulfilment === "Delivery" ? `<div class="panel"><header><h3>Delivery</h3></header><div class="pbody small stack">${v ? `<div>Vehicle <b>${esc(v.reg)}</b> (${esc(v.desc)}) · driver ${esc(userName(o.delivery.driverId))}</div>` : '<div class="muted">No vehicle assigned yet.</div>'}
             ${o.delivery && o.delivery.deliveredAt ? `<div>Delivered <b>${dt(o.delivery.deliveredAt)}</b> at <b>${esc(o.delivery.location)}</b>${o.delivery.receivedBy ? " · received by " + esc(o.delivery.receivedBy) : ""}</div>` : `<a class="btn sm outline" href="#/deliveries">Manage delivery</a>`}</div></div>` : ""}
         </div></div>`);
-    root.querySelectorAll("[data-st]").forEach((b) => (b.onclick = () => { S.setOrderStatus(o.id, b.dataset.st, u.id); toast("Status updated"); render(); }));
+    root.querySelectorAll("[data-st]").forEach((b) => (b.onclick = () => { if (b.dataset.st === "Cancelled" && !confirm("Cancel order " + o.id + "? Its cartons go back into stock.")) return; S.setOrderStatus(o.id, b.dataset.st, u.id); toast("Status updated"); render(); }));
     const pay = $("#pay"); if (pay) pay.onclick = () => { S.confirmPayment(o.id, u.id); toast("Payment confirmed"); render(); };
   }
 
@@ -338,7 +382,7 @@
   const PAGES = { dashboard, "new-order": newOrder, orders, preorders, stock, alerts, activity, payments, deliveries, products, users, settings: users };
   function render() {
     const u = S.currentUser("staff"); const r = route(); const page = r.parts[0];
-    if (!u) { if (page !== "login") history.replaceState(null, "", "#/login"); return loginPage(); }
+    if (!u) { if (page === "forgot") return forgotPage(); if (page !== "login") history.replaceState(null, "", "#/login"); return loginPage(); }
     const allowed = S.ROLE_PAGES[u.role];
     if (!allowed.includes(page)) { location.hash = "#/" + allowed[0]; return; }
     window.scrollTo(0, 0); PAGES[page](u, r);

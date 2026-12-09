@@ -120,6 +120,36 @@
   function logout(kind) { localStorage.removeItem(SESSION_KEYS[kind]); }
   function currentUser(kind) { const s = JSON.parse(localStorage.getItem(SESSION_KEYS[kind]) || "null"); const db = load(); return s && db ? db.users.find((u) => u.id === s.userId && u.active) || null : null; }
   async function setPassword(userId, password) { const db = load(); const u = db.users.find((x) => x.id === userId); u.salt = Math.random().toString(36).slice(2, 10); u.hash = await hash(password, u.salt); save(db); }
+  async function changePassword(userId, current, next) {
+    const db = load(); const u = db.users.find((x) => x.id === userId);
+    if ((await hash(current, u.salt)) !== u.hash) throw new Error("Your current password is not correct.");
+    if ((next || "").length < 8) throw new Error("Use at least 8 characters for the new password.");
+    await setPassword(userId, next);
+  }
+  // Forgot password: a 6-digit code would be sent by SMS / email in the real
+  // system. The prototype returns it so it can be shown on screen.
+  function requestReset(kind, email) {
+    const db = load(); const u = db.users.find((x) => x.email === String(email).trim().toLowerCase() && x.type === kind);
+    if (!u) throw new Error("We could not find an account with that email.");
+    const code = String(Math.floor(100000 + Math.random() * 900000));
+    db.resets = (db.resets || []).filter((r) => r.userId !== u.id);
+    db.resets.push({ userId: u.id, code, expires: Date.now() + 15 * 60e3 });
+    save(db); return { code, phone: u.phone };
+  }
+  async function resetPassword(kind, email, code, password) {
+    const db = load(); const u = db.users.find((x) => x.email === String(email).trim().toLowerCase() && x.type === kind);
+    const r = u && (db.resets || []).find((x) => x.userId === u.id);
+    if (!r || r.code !== String(code).trim() || r.expires < Date.now()) throw new Error("The code is wrong or has expired. Request a new one.");
+    if ((password || "").length < 8) throw new Error("Use at least 8 characters for the new password.");
+    db.resets = db.resets.filter((x) => x !== r); save(db);
+    await setPassword(u.id, password);
+  }
+  function updateProfile(userId, patch) {
+    const db = load(); const u = db.users.find((x) => x.id === userId);
+    ["name", "business", "phone", "address"].forEach((k) => { if (k in patch) u[k] = String(patch[k]).trim(); });
+    if (!u.name) throw new Error("Name cannot be empty.");
+    save(db); return u;
+  }
 
   // FR16: what each role may open in the company web app.
   const ROLE_PAGES = {
@@ -162,7 +192,21 @@
     const o = { id, customerId: customer ? customer.id : null, customerName: customer ? customer.business || customer.name : customerName, phone: customer ? customer.phone : phone, source, createdBy: userId || null, lines, total: lines.reduce((s, l) => s + l.subtotal, 0), orderType: orderType(lines), fulfilment, address: fulfilment === "Delivery" ? address : null, payment: { method, status: payStatus, clearedAt: null }, status: method === "Bank cheque" ? "Awaiting payment" : "Received", notes: notes || "", created: nowISO() };
     db.orders.unshift(o); save(db); return o;
   }
-  function setOrderStatus(orderId, status, userId) { const db = load(); const o = db.orders.find((x) => x.id === orderId); o.status = status; o.updatedBy = userId; o.updated = nowISO(); save(db); return o; }
+  function setOrderStatus(orderId, status, userId) {
+    const db = load(); const o = db.orders.find((x) => x.id === orderId);
+    if (status === "Cancelled" && o.status !== "Cancelled") restoreStock(db, o, userId);
+    o.status = status; o.updatedBy = userId; o.updated = nowISO();
+    if (/Ready for pickup|Cancelled/.test(status)) notify(db, o.customerId, `Order ${o.id}: ${status.toLowerCase()}.`);
+    save(db); return o;
+  }
+  function restoreStock(db, o, userId) { o.lines.forEach((l) => { const p = product(db, l.productId); if (p) moveStock(db, p, l.qty, "Cancelled order back in", userId, o.id); }); }
+  // Customers may cancel an order until it is being prepared.
+  function cancelOrder(orderId, customerId) {
+    const db = load(); const o = db.orders.find((x) => x.id === orderId && x.customerId === customerId);
+    if (!o || !/Received|Awaiting payment/.test(o.status)) throw new Error("This order can no longer be cancelled. Please call 0244 099 138.");
+    restoreStock(db, o, customerId); o.status = "Cancelled"; o.updated = nowISO(); save(db); return o;
+  }
+  function cancelPreOrder(poId, customerId) { const db = load(); const po = db.preorders.find((x) => x.id === poId && (!customerId || x.customerId === customerId)); if (!po || po.status !== "Pending") throw new Error("This pre-order cannot be cancelled."); po.status = "Cancelled"; save(db); return po; }
 
   // ---------- payments (PaymentService) ----------
   function confirmPayment(orderId, userId) {
@@ -228,8 +272,8 @@
   window.YaoStore = {
     ready, reset, load, save, fmt, esc, dt, uid,
     unitPrice: (p, q) => unitPrice(load(), p, q), lineFor: (p, q) => lineFor(load(), p, q), orderType,
-    register, login, logout, currentUser, setPassword, ROLE_PAGES,
-    product: (id) => product(load(), id), placeOrder, setOrderStatus, confirmPayment, createPreOrder, restock, adjustStock,
+    register, login, logout, currentUser, setPassword, changePassword, requestReset, resetPassword, updateProfile, ROLE_PAGES,
+    product: (id) => product(load(), id), placeOrder, setOrderStatus, cancelOrder, cancelPreOrder, confirmPayment, createPreOrder, restock, adjustStock,
     assignDelivery, recordDelivery, updateProduct, addProduct,
     photoUrl: (p, base) => (p && p.photo ? `${base || ""}assets/photos/photo_${p.photo}.jpg` : null),
   };

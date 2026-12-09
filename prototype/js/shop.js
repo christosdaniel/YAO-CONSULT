@@ -19,7 +19,7 @@
     lines() { return cart.get().map((l) => { const p = S.product(l.productId); return p ? Object.assign(S.lineFor(p, l.qty), { p }) : null; }).filter(Boolean); },
   };
 
-  function toast(msg) { const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2600); }
+  function toast(msg) { document.querySelectorAll(".toast").forEach((x) => x.remove()); const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2600); }
   const stockBadge = (p) => (p.stock === 0 ? '<span class="badge danger">Out of stock</span>' : p.stock <= p.threshold ? `<span class="badge warning">Low stock · ${p.stock} ctns</span>` : '<span class="badge success">In stock</span>');
   const initials = (n) => n.replace(/[^A-Za-z ]/g, "").split(" ").filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
   const photo = (p) => { const u = S.photoUrl(p); return u ? `<img src="${u}" alt="${esc(p.name)}" loading="lazy">` : `<div class="noimg"><span class="initials">${esc(initials(p.name))}</span>Photo to be supplied</div>`; };
@@ -42,6 +42,13 @@
   // ---------- header / footer ----------
   function renderHeader() {
     const u = S.currentUser("customer");
+    if (!u) {
+      // Signed out: only the sign-in pages are open, so show a slim header.
+      $("#site-header").innerHTML = `<div class="util"><div class="container"><a href="tel:0244099138">${icon("phone", 14, "lime")} Call / WhatsApp 0244 099 138</a><span class="spacer"></span><span class="hide-sm">${icon("clock", 14, "lime")} Open 8:00 am – 6:30 pm</span></div></div>
+        <header class="site-head"><div class="container main"><a class="logo" href="#/login"><img src="assets/logo.png" alt="Yao Consult & Business Ventures"></a><span class="spacer"></span><a class="btn outline sm" href="#/login">Sign in</a><a class="btn sm" href="#/register">Create account</a></div></header>`;
+      $("#tabbar").innerHTML = "";
+      return;
+    }
     const lines = cart.lines();
     const count = lines.reduce((s, l) => s + l.qty, 0);
     const total = lines.reduce((s, l) => s + l.subtotal, 0);
@@ -83,8 +90,15 @@
   // ---------- routing ----------
   function route() { const h = location.hash.replace(/^#\/?/, ""); const [path, qs] = h.split("?"); return { path: path || "", parts: (path || "").split("/"), params: new URLSearchParams(qs || "") }; }
   function go() {
-    const r = route(); window.scrollTo(0, 0); renderHeader();
-    const page = { "": home, shop, product, cart: cartPage, checkout, order: orderPage, login: () => authPage("login"), register: () => authPage("register"), account, contact }[r.parts[0]] || home;
+    const r = route(); window.scrollTo(0, 0);
+    const open = ["login", "register", "forgot"];
+    const u = S.currentUser("customer");
+    // The website starts at sign-in: every other page needs a customer account.
+    if (!u && !open.includes(r.parts[0])) { if (r.path) sessionStorage.setItem("yao-after-login", location.hash); location.replace("#/login"); return; }
+    if (u && open.includes(r.parts[0])) { location.replace("#/"); return; }
+    renderHeader();
+    document.body.classList.toggle("signed-out", !u);
+    const page = { "": home, shop, product, cart: cartPage, checkout, order: orderPage, login: () => authPage("login"), register: () => authPage("register"), forgot: forgotPage, account, contact }[r.parts[0]] || home;
     page(r);
   }
 
@@ -256,7 +270,7 @@
           const address = fulfil === "Delivery" ? $("#addr").value.trim() : null;
           if (fulfil === "Delivery" && !address) throw new Error("Please enter a delivery address.");
           const o = S.placeOrder({ customer: u, source: "Online", items: lines.map((l) => ({ productId: l.productId, qty: l.qty })), fulfilment: fulfil, address, method });
-          cart.clear(); location.hash = "#/order/" + o.id;
+          cart.clear(); location.hash = "#/order/" + o.id + "?new=1";
         } catch (e) { $("#err").innerHTML = `<div class="form-error">${esc(e.message)}</div>`; }
       };
     };
@@ -271,18 +285,20 @@
     const cur = Math.max(0, flow.indexOf(o.status));
     const v = o.delivery && db.vehicles.find((x) => x.id === o.delivery.vehicleId);
     app.innerHTML = `<div class="container cart-layout"><div class="stack">
-      <div class="form-ok">${icon("check", 16)} Thank you. Your order has been placed.</div>
+      ${o.status === "Cancelled" ? `<div class="form-error">This order was cancelled.</div>` : r.params.get("new") ? `<div class="form-ok">${icon("check", 16)} Thank you. Your order has been placed.</div>` : ""}
       <h1>Order ${esc(o.id)}</h1><div class="muted">Placed ${S.dt(o.created)} · ${esc(o.fulfilment)}${o.address ? " to " + esc(o.address) : " at Tantra Hills warehouse"}</div>
       <div class="card pad"><h3>Payment</h3><div class="row wrap"><b>${esc(o.payment.method)}</b><span class="badge ${/Cleared|Paid/.test(o.payment.status) ? "success" : "warning"}">${esc(o.payment.status)}</span></div>
         ${o.payment.method === "Bank cheque" && o.payment.status !== "Cleared" ? '<p class="small muted">We will start preparing your order once the cheque has cleared into our account.</p>' : ""}</div>
       <div class="card pad"><h3>Order progress</h3><div class="timeline">${flow.map((s, i) => `<div class="tl ${i < cur || o.status === flow[flow.length - 1] ? "done" : i === cur ? "now" : ""}"><span class="dot">${i < cur || o.status === flow[flow.length - 1] ? "✓" : i + 1}</span><div><b>${s}</b>${s === "Out for delivery" && v ? `<div class="small muted">Vehicle ${esc(v.reg)} (${esc(v.desc)})</div>` : ""}${s === "Delivered" && o.delivery && o.delivery.deliveredAt ? `<div class="small muted">${S.dt(o.delivery.deliveredAt)} · ${esc(o.delivery.location)}</div>` : ""}</div></div>`).join("")}</div>
         ${o.status === "Awaiting payment" ? '<span class="badge warning">Awaiting payment confirmation</span>' : ""}</div>
-      <div class="row wrap"><a class="btn" href="#/account">My orders</a><a class="btn outline" href="#/shop">Keep shopping</a></div></div>
+      <div class="row wrap"><a class="btn" href="#/account">My orders</a><a class="btn outline" href="#/shop">Keep shopping</a>${/Received|Awaiting payment/.test(o.status) ? '<button class="btn ghost" id="cancel-order">Cancel this order</button>' : ""}</div></div>
       <div>${summaryBox(o.lines)}</div></div>`;
+    const c = $("#cancel-order");
+    if (c) c.onclick = () => { if (!confirm("Cancel order " + o.id + "? The drinks go back into stock.")) return; try { S.cancelOrder(o.id, u.id); toast("Order " + o.id + " cancelled."); go(); } catch (err) { toast(err.message); } };
   }
 
   function authPage(mode) {
-    const after = sessionStorage.getItem("yao-after-login") || "#/account";
+    const after = sessionStorage.getItem("yao-after-login") || "#/";
     app.innerHTML = `<div class="auth-wrap"><div class="auth-side"><span class="pill" style="align-self:flex-start">Customer account</span><h1 style="font-size:38px">Order drinks by the carton, any time.</h1>
       <div>${["Track every order from placement to delivery", "See wholesale and retail prices side by side", "Pre-order out-of-stock drinks and get notified", "Re-order quickly for your shop, bar or event"].map((t) => `<div class="row" style="margin:10px 0">${icon("check", 18)} ${t}</div>`).join("")}</div></div>
       <div class="auth-form"><h1>${mode === "login" ? "Sign in" : "Create your account"}</h1>
@@ -294,6 +310,7 @@
           <div class="field"><label>Delivery address (optional)</label><input class="input" name="address"></div>` : ""}
           <div class="field"><label>Email</label><input class="input" name="email" type="email" required autocomplete="email"></div>
           <div class="field"><label>Password</label><input class="input" name="password" type="password" required minlength="${mode === "register" ? 8 : 1}" autocomplete="${mode === "login" ? "current-password" : "new-password"}"></div>
+          ${mode === "login" ? '<div class="forgot-link"><a class="small" href="#/forgot">Forgot password?</a></div>' : ""}
           <div id="err"></div>
           <button class="btn block">${mode === "login" ? "Sign in" : "Create account"}</button>
         </form>
@@ -311,6 +328,29 @@
     };
   }
 
+  function forgotPage() {
+    let step = 1, email = "", sent = null;
+    const draw = () => {
+      app.innerHTML = `<div class="auth-wrap"><div class="auth-side"><span class="pill" style="align-self:flex-start">Account help</span><h1 style="font-size:38px">Reset your password</h1><p>We send a 6-digit code to the phone number on your account. Enter it here with a new password.</p></div>
+        <div class="auth-form"><h1>${step === 1 ? "Forgot password" : "Enter your code"}</h1>
+          <p class="muted" style="margin:0">Remembered it? <a href="#/login">Back to sign in</a></p>
+          ${step === 1 ? `<form id="fp" class="stack"><div class="field"><label>Email on your account</label><input class="input" name="email" type="email" required value="${esc(email)}"></div><div id="err"></div><button class="btn block">Send reset code</button></form>`
+          : `<div class="demo-box"><b>Prototype:</b> in the live system this code goes by SMS to ${esc(sent.phone || "your phone")}. Your code is <b id="code">${sent.code}</b></div>
+            <form id="fp" class="stack"><div class="field"><label>6-digit code</label><input class="input" name="code" inputmode="numeric" required maxlength="6"></div>
+            <div class="field"><label>New password (8+ characters)</label><input class="input" name="password" type="password" minlength="8" required autocomplete="new-password"></div>
+            <div id="err"></div><button class="btn block">Set new password</button></form>`}
+        </div></div>`;
+      $("#fp").onsubmit = async (e) => {
+        e.preventDefault(); const d = Object.fromEntries(new FormData(e.target));
+        try {
+          if (step === 1) { email = d.email; sent = S.requestReset("customer", email); step = 2; draw(); }
+          else { await S.resetPassword("customer", email, d.code, d.password); toast("Password changed. Sign in with your new password."); location.hash = "#/login"; }
+        } catch (err) { $("#err").innerHTML = `<div class="form-error">${esc(err.message)}</div>`; }
+      };
+    };
+    draw();
+  }
+
   function account() {
     const u = S.currentUser("customer");
     if (!u) { sessionStorage.setItem("yao-after-login", "#/account"); location.hash = "#/login"; return; }
@@ -318,7 +358,7 @@
     const orders = db.orders.filter((o) => o.customerId === u.id);
     const pre = db.preorders.filter((p) => p.customerId === u.id);
     const notes = db.notifications.filter((n) => n.customerId === u.id).slice(0, 5);
-    const tone = (s) => (/Delivered|Collected/.test(s) ? "success" : /Awaiting/.test(s) ? "warning" : "info");
+    const tone = (s) => (/Delivered|Collected|Fulfilled/.test(s) ? "success" : /Cancelled/.test(s) ? "danger" : /Awaiting|Pending/.test(s) ? "warning" : "info");
     app.innerHTML = `<div class="page-head"><div class="container row wrap"><div><h1 style="margin:0">Hello, ${esc(u.name.split(" ")[0])}</h1><div class="muted">${esc(u.business || "")} ${esc(u.email)}</div></div><span class="spacer"></span><button class="btn outline sm" id="logout">${icon("logout", 16)} Sign out</button></div></div>
       <div class="container" style="padding:28px 0 64px;display:grid;gap:24px">
         ${notes.length ? `<div class="card pad"><h3>${icon("bell", 18)} Updates</h3>${notes.map((n) => `<div class="small" style="padding:6px 0;border-bottom:1px solid var(--line)">${esc(n.text)} <span class="muted">· ${S.dt(n.at)}</span></div>`).join("")}</div>` : ""}
@@ -326,10 +366,25 @@
           ${orders.map((o) => `<tr><td><a href="#/order/${o.id}"><b>${o.id}</b></a></td><td>${S.dt(o.created)}</td><td>${o.lines.map((l) => l.qty + " × " + esc(l.name)).join("<br>")}</td><td>${esc(o.fulfilment)}</td><td>${esc(o.payment.method)}<br><span class="badge ${/Cleared|Paid/.test(o.payment.status) ? "success" : "warning"}">${esc(o.payment.status)}</span></td><td><span class="badge ${tone(o.status)}">${esc(o.status)}</span></td><td class="num">${fmt(o.total)}</td></tr>`).join("")}
           </tbody></table></div>` : '<div class="card pad">No orders yet. <a href="#/shop">Start shopping</a></div>'}</div>
         <div><h2>My pre-orders</h2>${pre.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Pre-order</th><th>Product</th><th>Cartons</th><th>Requested</th><th>Status</th></tr></thead><tbody>
-          ${pre.map((x) => { const p = S.product(x.productId); return `<tr><td><b>${x.id}</b></td><td>${esc(p ? p.name : "")}</td><td>${x.qty}</td><td>${S.dt(x.created)}</td><td><span class="badge ${x.status === "Fulfilled" ? "success" : "warning"}">${x.status}${x.orderId ? " → " + x.orderId : ""}</span></td></tr>`; }).join("")}
+          ${pre.map((x) => { const p = S.product(x.productId); return `<tr><td><b>${x.id}</b></td><td>${esc(p ? p.name : "")}</td><td>${x.qty}</td><td>${S.dt(x.created)}</td><td><span class="badge ${tone(x.status)}">${x.status}${x.orderId ? " → " + x.orderId : ""}</span>${x.status === "Pending" ? ` <button class="btn ghost sm" data-cancel-po="${x.id}">Cancel</button>` : ""}</td></tr>`; }).join("")}
           </tbody></table></div>` : '<div class="card pad muted">No pre-orders. When a product is out of stock you can pre-order it from its page.</div>'}</div>
+        <div class="acct-grid">
+          <form class="card pad stack" id="profile"><h3>${icon("user", 18)} My details</h3>
+            <div class="field"><label>Full name</label><input class="input" name="name" required value="${esc(u.name)}"></div>
+            <div class="field"><label>Business name</label><input class="input" name="business" value="${esc(u.business || "")}"></div>
+            <div class="field"><label>Phone / WhatsApp</label><input class="input" name="phone" value="${esc(u.phone || "")}"></div>
+            <div class="field"><label>Default delivery address</label><input class="input" name="address" value="${esc(u.address || "")}"></div>
+            <div id="perr"></div><button class="btn">Save details</button></form>
+          <form class="card pad stack" id="pw"><h3>${icon("lock", 18)} Change password</h3>
+            <div class="field"><label>Current password</label><input class="input" name="current" type="password" required autocomplete="current-password"></div>
+            <div class="field"><label>New password (8+ characters)</label><input class="input" name="next" type="password" minlength="8" required autocomplete="new-password"></div>
+            <div id="pwerr"></div><button class="btn outline">Change password</button></form>
+        </div>
       </div>`;
-    $("#logout").onclick = () => { S.logout("customer"); location.hash = "#/"; };
+    $("#logout").onclick = () => { S.logout("customer"); cart.clear(); location.hash = "#/login"; };
+    $("#profile").onsubmit = (e) => { e.preventDefault(); try { S.updateProfile(u.id, Object.fromEntries(new FormData(e.target))); toast("Your details have been saved."); go(); } catch (err) { $("#perr").innerHTML = `<div class="form-error">${esc(err.message)}</div>`; } };
+    $("#pw").onsubmit = async (e) => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); try { await S.changePassword(u.id, d.current, d.next); e.target.reset(); toast("Password changed."); } catch (err) { $("#pwerr").innerHTML = `<div class="form-error">${esc(err.message)}</div>`; } };
+    app.querySelectorAll("[data-cancel-po]").forEach((b) => (b.onclick = () => { if (!confirm("Cancel pre-order " + b.dataset.cancelPo + "?")) return; try { S.cancelPreOrder(b.dataset.cancelPo, u.id); toast("Pre-order cancelled."); go(); } catch (err) { toast(err.message); } }));
   }
 
   function contact() {

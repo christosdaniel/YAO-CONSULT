@@ -6,14 +6,25 @@ The system has two parts. Both are **web apps** that run in any browser, so ther
 
 | Part | Who uses it | Open |
 |---|---|---|
-| **Customer website** (responsive) | Retail, wholesale and bulk buyers on phone, tablet or desktop | `prototype/shop.html` |
-| **Company web app** | Warehouse staff, admin (manager) and drivers, after signing in | `prototype/staff.html` |
+| **Customer website** (responsive) | Retail, wholesale and bulk buyers on phone, tablet or desktop | [Live](https://christosdaniel.github.io/YAO-CONSULT/prototype/shop.html) · `prototype/shop.html` |
+| **Company web app** | Warehouse staff, admin (manager) and drivers | [Live](https://christosdaniel.github.io/YAO-CONSULT/prototype/staff.html) · `prototype/staff.html` |
 
-Start at `prototype/index.html`. Both parts share one demo database in the browser (localStorage), so an order placed on the website shows up straight away in the company web app.
+**Live prototype:** https://christosdaniel.github.io/YAO-CONSULT/
+
+Both apps open on a **sign-in page**. Customers can create an account or reset a forgotten password (the prototype shows the SMS code on screen). Start at `prototype/index.html`. Both parts share one demo database in the browser (localStorage), so an order placed on the website shows up straight away in the company web app.
 
 ## How to run it
 
-Open `prototype/index.html` in Chrome, Edge or Firefox. It works straight from the folder (`file://`). It can also be hosted as a static site, for example with GitHub Pages.
+Use the live link above, or open `prototype/index.html` in Chrome, Edge or Firefox. It works straight from the folder (`file://`). GitHub Pages serves the repository root; `index.html` there forwards to the prototype.
+
+### Walkthrough
+
+1. **Customer website:** sign in (or create an account, or use *Forgot password?*), browse and search, open a product, add cartons, check out with pickup or delivery and a payment method. Follow the order on its tracking page, cancel it while it is still *Received*, pre-order an out-of-stock drink, and edit your details or password under *My account*.
+2. **Company web app:** sign in as admin or staff. Confirm the payment or clear the cheque under *Payments*, restock under *Stock* or *Pre-orders* (pending pre-orders are fulfilled), assign a vehicle and record the delivery under *Deliveries*, and take a phone order under *New order*. Click your name in the sidebar to change your details or password.
+3. **Driver:** sign in as the driver. Only *Deliveries* is available.
+4. Go back to the customer website: the order status, the payment status and the notifications have all updated.
+
+*Users & settings → Reset demo data* restores the starting data.
 
 ### Demo logins
 

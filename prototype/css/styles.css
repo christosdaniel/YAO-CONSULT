@@ -312,3 +312,15 @@ body.app { background: var(--surface); }
   .login-side { display: none; }
 }
 @media (max-width: 520px) { .kpis { grid-template-columns: 1fr; } }
+.acct-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 24px; }
+.signed-out .site-head .main { gap: 10px; }
+.me-btn { all: unset; display: flex; align-items: center; gap: 10px; min-width: 0; cursor: pointer; border-radius: 8px; }
+.me-btn:hover { background: rgba(255,255,255,.08); }
+.me-btn:focus-visible { outline: 2px solid var(--lime, #94C11E); }
+.forgot-link { text-align: right; margin-top: -4px; }
+@media (max-width: 760px) {
+  .signed-out .tabbar { display: none; }
+  .signed-out .site-head .main .btn { display: none; }
+  .signed-out .auth-wrap { min-height: 0; }
+  .signed-out main, .signed-out #app { padding-bottom: 0; }
+}
