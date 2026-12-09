@@ -438,3 +438,37 @@ body.app { background: var(--surface); }
 .noimg.cat-art[data-cat*="Beer"] { background: linear-gradient(160deg, #fbf4e4, #f0e3c4); color: #a88540; }
 .noimg.cat-art[data-cat*="Soft"], .noimg.cat-art[data-cat*="Juice"], .noimg.cat-art[data-cat*="Water"] { background: linear-gradient(160deg, #eaf6ee, #d6ecdd); color: #4f9467; }
 .pdp .main-img { width: 100%; }
+
+/* Maps */
+.map { height: 260px; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: #eef1f5; position: relative; z-index: 0; }
+.map.tall { height: 340px; }
+.map-off { display: grid; place-items: center; height: 100%; color: var(--muted); font-size: 13px; padding: 16px; text-align: center; }
+.map-pin span { display: block; width: 22px; height: 22px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: var(--navy); border: 3px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
+.map-pin.home span { background: var(--danger); }
+.map-pin.wh span { background: var(--lime); }
+.map-pin.done span { background: var(--success); }
+
+/* Carton or bottle */
+.per-toggle { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
+.per-toggle button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; border: 1.5px solid var(--line); background: #fff; border-radius: 10px; padding: 10px 12px; cursor: pointer; font-weight: 600; color: var(--ink); text-align: left; }
+.per-toggle button .small { font-weight: 500; color: var(--muted); }
+.per-toggle button.on { border-color: var(--navy); background: var(--navy-50); color: var(--navy); }
+.price-b { display: block; font-size: 12px; color: var(--muted); font-weight: 500; }
+.cl-qty { display: flex; flex-direction: column; gap: 2px; }
+.sheet-back { position: fixed; inset: 0; background: rgba(10, 10, 40, .45); z-index: 60; display: flex; align-items: flex-end; justify-content: center; }
+.sheet { background: #fff; width: 100%; max-width: 440px; border-radius: 18px 18px 0 0; padding: 18px 20px 22px; display: grid; gap: 12px; box-shadow: var(--shadow); }
+@media (min-width: 700px) { .sheet-back { align-items: center; } .sheet { border-radius: 18px; } }
+
+/* People and drivers */
+.avatar { width: 36px; height: 36px; border-radius: 50%; background: var(--navy-50); color: var(--navy); display: inline-grid; place-items: center; font-weight: 700; font-size: 13px; object-fit: cover; flex: none; }
+.avatar.lg { width: 56px; height: 56px; font-size: 18px; }
+.dstat { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: var(--surface); color: var(--muted); }
+.dstat::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.dstat.available { background: var(--success-50, #e7f6ec); color: var(--success); }
+.dstat.given { background: var(--warning-50); color: var(--warning); }
+.dstat.on { background: var(--navy-50); color: var(--navy); }
+.driver-row { display: flex; gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.driver-row:last-child { border-bottom: 0; }
+.job { border: 1px solid var(--line); border-radius: 14px; padding: 16px; background: #fff; display: grid; gap: 10px; }
+.job.new { border: 2px solid var(--warning); }
+.big-num { font-size: 28px; font-weight: 800; color: var(--navy); }

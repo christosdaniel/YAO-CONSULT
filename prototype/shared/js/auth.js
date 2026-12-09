@@ -43,7 +43,7 @@
     const db = S.load(); const email = p.email.toLowerCase();
     let u = db.users.find((x) => x.email === email && x.type === p.kind);
     if (!u) { u = { id: p.id, created: p.created_at || new Date().toISOString() }; db.users.push(u); }
-    Object.assign(u, { sbId: p.id, type: p.kind, role: p.role || undefined, email, name: p.name, business: p.business, phone: p.phone, address: p.address, active: p.active });
+    Object.assign(u, { sbId: p.id, type: p.kind, role: p.role || undefined, email, name: p.name, business: p.business, phone: p.phone, address: p.address, landmark: p.landmark || "", lat: p.lat, lng: p.lng, active: p.active });
     S.save(db); return u;
   }
   function startSession(k, localId) { localStorage.setItem(SESSION_KEYS[k], JSON.stringify({ userId: localId, at: new Date().toISOString() })); }
@@ -150,7 +150,7 @@
 
   function updateProfile(localId, patch) {
     const u = original.updateProfile(localId, patch);
-    const row = {}; ["name", "business", "phone", "address"].forEach((k) => { if (k in patch) row[k] = u[k]; });
+    const row = {}; ["name", "business", "phone", "address", "landmark", "lat", "lng"].forEach((k) => { if (k in patch) row[k] = u[k]; });
     client.from("profiles").update(row).eq("id", u.sbId || u.id).then(({ error }) => { if (error) console.warn("Profile not saved online:", error.message); });
     return u;
   }

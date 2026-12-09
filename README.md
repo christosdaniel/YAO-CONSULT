@@ -13,17 +13,17 @@ Both apps open on a **sign-in page**. Customers can create an account or reset a
 
 ### What the website does not show
 
-The customer website shows each drink's price per carton, but none of the company's internal information:
+The customer website shows each drink's price per carton and per bottle, but none of the company's internal information:
 
 - no pricing rules (retail / wholesale tiers or the carton threshold; the right price is worked out silently in the cart)
 - no stock levels: only *In stock* or *Out of stock*
 - no product totals or category counts
-- no fleet details (vehicles, registrations)
+- no fleet details: a customer only sees **their own driver** (name, picture, phone, number plate, type of truck) once that driver has accepted their order
 - no internal price notes or order classification
 
 That information stays in the company web app.
 
-The website never downloads these figures. It reads the catalogue through `get_catalogue()`, which returns only the name, pack, one display price, any offer, *in stock yes/no* and photos. The cart and checkout ask `quote()` for prices, so the quantity rule is applied on the server without being shown.
+The website never downloads these figures. It reads the catalogue through `get_catalogue()`, which returns only the name, pack, the carton and bottle price, any offer, *in stock yes/no* and photos. The cart and checkout ask `quote()` for prices, so the quantity rule is applied on the server without being shown.
 
 ## How to open each system
 
@@ -83,10 +83,10 @@ The 527 products, their stock, offers and photos are stored in Supabase. A chang
 |---|---|---|
 | `products` | Name, pack, wholesale and retail price, threshold, **stock**, photos | Staff read and edit; the website cannot read this table |
 | `offers` | Offer price, label shown on the website, start and end date | Admin and staff create and end offers |
-| `stock_movements` | Every stock change: product, +/− cartons, reason, reference, user, time | Staff read; written only by the functions below |
+| `stock_movements` | Every stock change: product, +/− bottles (cartons while the pack size is unknown), reason, reference, user, time | Staff read; written only by the functions below |
 | `settings` | Wholesale from N cartons, default low-stock threshold | Admin |
 | `adjust_stock()` | Restock, count correction, phone and walk-in orders | Admin and staff. Stock can never go below zero |
-| `reserve_stock()` / `release_stock()` | Takes stock when a customer places an online order (all lines or none), and returns it on cancel | Signed-in customers |
+| `place_order()` / `cancel_my_order()` | Prices the order on the server, takes the stock (all lines or none) and returns it on cancel | Signed-in customers; staff for phone, walk-in and WhatsApp orders |
 | `get_catalogue()` / `quote()` | Customer-safe catalogue and prices (see above) | Anyone |
 | Storage bucket `product-photos` | Uploaded photos (resized to 1200 px in the browser) | Public to view; admin and staff upload or remove |
 
@@ -100,7 +100,42 @@ The 527 products, their stock, offers and photos are stored in Supabase. A chang
 
 **Database changes deploy automatically.** The Supabase project is connected to this repository (Supabase → Settings → Integrations → GitHub; production branch `claude/great-curie-hvv7pr`). New files in `supabase/migrations/` are applied when they are pushed. Each file name starts with the version already recorded in the database, so the existing files are not run twice.
 
-Orders, pre-orders, payments and deliveries are still demo data kept in each browser. The next step is to move them to Supabase in the same way.
+Orders, pre-orders, payments, deliveries and drivers are now also kept in Supabase (next section), so a delivery assigned on the warehouse PC reaches the driver's phone.
+
+## Cartons and bottles
+
+Customers choose **Carton** or **Bottle** each time they add a drink: on the product page, and in a small window that opens from the *Add* button on a product card. The website shows the price per carton and per bottle and the total, but not how the price is worked out.
+
+- **Bottles per carton** comes from the pack size (`12*1 LTR` → 12). 486 products have it. For the other 41, staff set it under *Stock → Count* or *Set*, when recording a restock, or under *Products & prices*. Until it is set, the product is sold by the carton only.
+- **Price per bottle:** staff can type one under *Products & prices*. If it is left empty, the bottle price is the carton price ÷ bottles per carton (e.g. 188 ÷ 10 = 18.80).
+- **Wholesale:** bottles count toward the wholesale quantity. With wholesale from 4 cartons, 40 bottles of a 10-bottle carton get the wholesale bottle price. An offer price also applies to bottles (offer ÷ bottles per carton).
+- **Stock is kept in bottles** and shown as cartons + bottles (e.g. *321 ctn + 7 btl*). Restock and count forms take cartons plus loose bottles. Low-stock thresholds are still set in cartons.
+
+## Orders and deliveries (Supabase)
+
+| Table / function | What it holds or does |
+|---|---|
+| `orders`, `deliveries`, `preorders`, `notifications` | Orders with their lines (carton or bottle), each delivery attempt, pre-orders, and the updates shown to the customer |
+| `vehicles`, `drivers` | The 15 trucks (number plate, type), and each driver's usual truck, picture and whether they are signed in |
+| `assign_delivery()` / `unassign_delivery()` | Staff send a confirmed delivery order to a driver, with a truck |
+| `respond_delivery()` / `start_delivery()` / `complete_delivery()` | The driver accepts or declines (with a reason), sets off and records the delivery |
+| `list_drivers()` | Each driver's details and status, for admin and staff |
+| `my_order_drivers()` | The customer's own driver, for their own orders only |
+
+**The flow:**
+
+1. The customer checks out with **Delivery**, types the address and a landmark, and drops a pin on the map or presses *Use my current location*. They can save the location to their account for next time.
+2. **Staff** open the order and press **Confirm order**, then **Assign driver**. The window lists every driver with their status. It picks the driver's usual truck, and another truck can be chosen for this delivery.
+3. The **driver** sees the delivery under *My deliveries* straight away and presses **Accept** or **Decline** (with a reason, which staff see so they can choose another driver).
+4. Once accepted, the driver sees the customer's name, address, landmark and items (no prices), the cash to collect, and buttons to **Call**, **WhatsApp** and **Navigate**. *Navigate* opens Google Maps directions to the customer's pin.
+5. **Start delivery** tells the customer the order is on its way. **Mark as delivered** records who received it, where it was delivered (the phone's GPS) and, for cash orders, that the cash was collected.
+6. The customer's order page shows their driver's picture, name, phone, number plate and truck type, a map of the delivery spot and the progress: Received → Confirmed → Driver assigned → Out for delivery → Delivered.
+
+**Driver status** (admin and staff, on *Dashboard*, *Deliveries* and *Drivers & trucks*): *Offline*, *Available* (signed in, no delivery), *Order given* (assigned or accepted) and *On delivery* (on the way). A driver shows as available when they sign in and offline when they sign out or press *Go offline*. The driver's app checks in every 2 minutes, and a driver not seen for 10 minutes is shown as offline. Pages update by themselves when a delivery changes.
+
+**Records:** *Drivers & trucks* lists every delivery by day and by driver (assigned, left, delivered, received by, where). It also has each driver's details (usual truck, optional picture) and the trucks table (add, edit, take out of use). Drivers see their own deliveries day by day under **Delivery history**, with totals for today, the last 7 days and all time. New drivers are added under *Users & settings* with the Driver role.
+
+**Maps:** the maps are OpenStreetMap through Leaflet 1.9.4 (free, no API key). Navigation opens Google Maps in a new tab or the Google Maps app (no key needed either). Address search uses OpenStreetMap's Nominatim. **Set the warehouse pin once** under *Users & settings → Warehouse location* (it is the starting point on the driver's map). No coordinates were filled in, so that the real location is used.
 
 ### One-time settings in the Supabase dashboard
 
@@ -116,9 +151,9 @@ To run the prototype without Supabase, remove the block in `prototype/shared/js/
 
 ### Walkthrough
 
-1. **Customer website:** sign in (or create an account; or use *Forgot password?*, which emails a reset link). Browse by category or search, open a product, choose the number of cartons and check out with pickup or delivery and a payment method. Follow the order under *My orders*, cancel it while it is still *Received*, pre-order an out-of-stock drink, and edit your details or password.
-2. **Company web app:** sign in as admin or staff. Confirm the payment or clear the cheque under *Payments*, restock under *Stock* or *Pre-orders* (pending pre-orders are fulfilled), assign a vehicle and record the delivery under *Deliveries*, and take a phone order under *New order*. Click your name in the sidebar to change your details or password. Admins open **Sign-in records** to see who signed in to which system.
-3. **Driver:** sign in as the driver. Only *Deliveries* is available.
+1. **Customer website:** sign in (or create an account; or use *Forgot password?*, which emails a reset link). Browse by category or search, open a product, choose cartons or bottles and how many, and check out with pickup or delivery (pin on the map) and a payment method. Follow the order under *My orders*, cancel it while it is still *Received*, pre-order an out-of-stock drink, and edit your details or password.
+2. **Company web app:** sign in as admin or staff. Confirm the order and assign a driver (order page or *Deliveries*), confirm the payment or clear the cheque under *Payments*, restock under *Stock* or *Pre-orders* (pending pre-orders are fulfilled), and take a phone order under *New order*. Click your name in the sidebar to change your details or password. Admins open **Sign-in records** to see who signed in to which system.
+3. **Driver** (best on a phone): sign in as the driver, accept the delivery, press *Navigate*, *Start delivery* and *Mark as delivered*. *Delivery history* shows every day's deliveries.
 4. Go back to the customer website: the order status and the updates have changed.
 
 *Users & settings → Reset demo data* restores the starting data.
@@ -129,8 +164,10 @@ To run the prototype without Supabase, remove the block in `prototype/shared/js/
 |---|---|---|---|
 | Customer | kofi@example.com | demo1234 | Website: shop, checkout, my orders, pre-orders, my details |
 | Admin (Manager) | admin@yao.demo | admin123 | Everything, including products & prices, users and business rules |
-| Warehouse Staff | staff@yao.demo | staff123 | Dashboard, new orders, orders, pre-orders, stock, alerts, payments, deliveries |
-| Driver | driver@yao.demo | driver123 | My deliveries only (record time and location) |
+| Warehouse Staff | staff@yao.demo | staff123 | Dashboard, new orders, orders, pre-orders, stock, alerts, payments, deliveries, drivers & trucks, products & prices |
+| Driver | driver@yao.demo | driver123 | My deliveries and delivery history |
+
+In offline mode there is a second driver, `driver2@yao.demo` / `driver123` (Yaw Boateng). To have a second driver in Supabase, add one under *Users & settings*.
 
 New customers can register on the website. The admin creates staff, driver and admin accounts under **Users & settings**.
 
@@ -177,7 +214,9 @@ prototype/
     js/config.js      Supabase project address and publishable key
     js/auth.js        sign-in through Supabase + sign-in records
     js/catalogue.js   products, stock, offers and photos through Supabase
-    js/vendor/        supabase-js 2.120 (MIT)
+    js/orders.js      orders, deliveries, drivers and trucks through Supabase (live updates)
+    js/maps.js        maps: pin picker and delivery map (OpenStreetMap / Leaflet)
+    js/vendor/        supabase-js 2.120 and Leaflet 1.9.4 (both open source)
     assets/           client logo and product photos (alcohol.zip)
 supabase/             database migrations (accounts, sign-in records, products, stock, offers, photos, security rules) and demo accounts
 docs/                 product catalogue CSV, photo index CSV, use case & sequence diagrams (draw.io)
