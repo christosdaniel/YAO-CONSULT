@@ -66,12 +66,28 @@
       $("#fp").onsubmit = async (e) => {
         e.preventDefault(); const d = Object.fromEntries(new FormData(e.target));
         try {
-          if (step === 1) { email = d.email; sent = S.requestReset("staff", email); step = 2; draw(); }
+          if (step === 1) {
+            email = d.email; sent = await S.requestReset("staff", email);
+            if (sent.link) { $("#fp").innerHTML = `<div><h1 style="margin:0">Check your email</h1><p class="muted" style="margin:6px 0 0"><a href="#/login">← Back to sign in</a></p></div><div class="form-ok">If a staff account exists for <b>${esc(email)}</b>, we have emailed a link to reset the password. Open it on this device. No access to that email? Ask an administrator to set a temporary password.</div>`; return; }
+            step = 2; draw();
+          }
           else { await S.resetPassword("staff", email, d.code, d.password); toast("Password changed. Please sign in."); location.hash = "#/login"; }
         } catch (err) { $("#err").innerHTML = `<div class="form-error">${esc(err.message)}</div>`; }
       };
     };
     draw();
+  }
+
+  // Set a new password after opening the link from the reset email.
+  function resetPage() {
+    root.innerHTML = `<div class="login-page"><div class="login-side"><span class="brand"><img src="${B}assets/logo.png" alt="Yao Consult"></span><div><h1 style="font-size:40px">Choose a new password</h1></div><div></div></div>
+      <div class="login-form"><form id="np"><div><h1 style="margin:0">New password</h1><p class="muted" style="margin:6px 0 0"><a href="#/login">← Back to sign in</a></p></div>
+        <div class="field"><label>New password (8+ characters)</label><input class="input" name="password" type="password" minlength="8" required autocomplete="new-password"></div><div id="err"></div><button class="btn block">Save new password</button></form></div></div>`;
+    $("#np").onsubmit = async (e) => {
+      e.preventDefault();
+      try { await YaoAuth.setNewPassword(e.target.password.value); toast("Password changed. Please sign in."); location.hash = "#/login"; render(); }
+      catch (err) { $("#err").innerHTML = `<div class="form-error">${esc(err.message)}</div>`; }
+    };
   }
 
   function myAccount(u) {
@@ -97,7 +113,7 @@
     ["OPERATIONS"], ["dashboard", "chart", "Dashboard"], ["new-order", "plus", "New order"], ["orders", "list", "Orders"], ["preorders", "hourglass", "Pre-orders"],
     ["WAREHOUSE"], ["stock", "package", "Stock"], ["alerts", "alert", "Low-stock alerts"], ["activity", "history", "Stock activity"],
     ["FINANCE & FLEET"], ["payments", "wallet", "Payments"], ["deliveries", "truck", "Deliveries"],
-    ["ADMIN"], ["products", "tag", "Products & prices"], ["users", "users", "Users & settings"],
+    ["ADMIN"], ["products", "tag", "Products & prices"], ["users", "users", "Users & settings"], ["logins", "lock", "Sign-in records"],
   ];
   function counts(db, u) {
     return {
@@ -352,36 +368,63 @@
     $("#addp").onclick = () => modal("Add product", form({}), [["Cancel", "outline", () => true], ["Add product", "", (m) => { S.addProduct(read(m), u.id); toast("Product added"); render(); }]]);
   }
 
-  function users(u) {
-    const db = S.load(); const staff = db.users.filter((x) => x.type === "staff"); const custs = db.users.filter((x) => x.type === "customer");
+  async function users(u) {
+    const db = S.load(); let staff = db.users.filter((x) => x.type === "staff"); let custs = db.users.filter((x) => x.type === "customer");
+    const online = window.YaoAuth && YaoAuth.enabled;
+    if (online) {
+      try { [staff, custs] = await Promise.all([YaoAuth.listAccounts("staff"), YaoAuth.listAccounts("customer")]); }
+      catch (e) { toast(e.message); }
+    }
+    const me = online ? YaoAuth.sbIdOf(u.id) : u.id;
     shell(u, "users", "Users & settings", "Create staff logins, choose roles, reset passwords and set business rules", `
       <div class="cols-2" style="margin-top:0">
         <div class="panel"><header><h3>Staff accounts</h3><span class="spacer"></span><button class="btn sm" id="adduser">${icon("plus", 14)} Add user</button></header>
           <div class="table-wrap" style="border:0;border-radius:0"><table class="table"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>
-          ${staff.map((s) => `<tr><td><b>${esc(s.name)}</b><div class="small muted">${esc(s.phone || "")}</div></td><td class="small">${esc(s.email)}</td><td>${ROLE_LABEL[s.role]}</td><td>${s.active ? badge("Active") : badge("Disabled")}</td><td style="white-space:nowrap"><button class="btn sm outline" data-reset="${s.id}">Reset password</button> ${s.id !== u.id ? `<button class="btn sm ${s.active ? "danger" : ""}" data-toggle="${s.id}">${s.active ? "Disable" : "Enable"}</button>` : ""}</td></tr>`).join("")}
+          ${staff.map((s) => `<tr><td><b>${esc(s.name)}</b><div class="small muted">${esc(s.phone || "")}</div></td><td class="small">${esc(s.email)}</td><td>${ROLE_LABEL[s.role]}</td><td>${s.active ? badge("Active") : badge("Disabled")}</td><td style="white-space:nowrap"><button class="btn sm outline" data-reset="${s.id}">Reset password</button> ${s.id !== me ? `<button class="btn sm ${s.active ? "danger" : ""}" data-toggle="${s.id}">${s.active ? "Disable" : "Enable"}</button>` : ""}</td></tr>`).join("")}
           </tbody></table></div></div>
         <div class="stack">
           <div class="panel"><header><h3>Business rules</h3></header><div class="pbody stack">
             <div class="field"><label>Wholesale price applies from (cartons per product)</label><input class="input" id="wm" type="number" min="2" value="${db.settings.wholesaleMinCartons}"><span class="small muted">Retail = 1 to ${db.settings.wholesaleMinCartons - 1} cartons. Client to confirm whether exactly 3 is retail or wholesale (open issue OI1).</span></div>
             <div class="field"><label>Default low-stock threshold (cartons)</label><input class="input" id="dtf" type="number" min="0" value="${db.settings.defaultThreshold}"><span class="small muted">Client proposal: 80 to 100. Each product can override it.</span></div>
             <button class="btn" id="saveset">Save rules</button></div></div>
-          <div class="panel"><header><h3>Customer accounts</h3><span class="spacer"></span><span class="small muted">${custs.length}</span></header>${custs.map((c) => `<div class="list-row"><div style="flex:1"><b class="small">${esc(c.name)}</b><div class="small muted">${esc(c.business || "")} · ${esc(c.email)}</div></div></div>`).join("")}</div>
-          <div class="panel"><header><h3>Demo data</h3></header><div class="pbody stack"><span class="small muted">Reset all orders, stock and accounts to the starting demo state.</span><button class="btn danger" id="resetdb">Reset demo data</button></div></div>
+          <div class="panel"><header><h3>Customer accounts${online ? ' <span class="badge info">Supabase</span>' : ""}</h3><span class="spacer"></span><span class="small muted">${custs.length}</span></header>${custs.map((c) => `<div class="list-row"><div style="flex:1"><b class="small">${esc(c.name)}</b><div class="small muted">${esc(c.business || "")} · ${esc(c.email)}</div></div></div>`).join("")}</div>
+          <div class="panel"><header><h3>Demo data</h3></header><div class="pbody stack"><div class="small muted">Reset all orders, stock and accounts to the starting demo state.</div><div><button class="btn danger" id="resetdb">Reset demo data</button></div>${online ? '<div class="small muted">Accounts and sign-in records are kept in Supabase and are not affected.</div>' : ""}</div></div>
         </div></div>`);
     $("#adduser").onclick = () => modal("Add staff user", `<div class="stack"><div class="field"><label>Full name</label><input class="input" id="un"></div><div class="field"><label>Email (used to sign in)</label><input class="input" id="ue" type="email"></div><div class="field"><label>Phone</label><input class="input" id="up"></div>
       <div class="field"><label>Role</label><select class="input" id="ur"><option value="staff">Warehouse Staff</option><option value="driver">Driver</option><option value="admin">Admin (Manager)</option></select></div>
       <div class="field"><label>Temporary password (min. 8 characters)</label><input class="input" id="uw" type="text"></div><div class="err"></div></div>`,
       [["Cancel", "outline", () => true], ["Create user", "", (m) => { S.register({ type: "staff", role: m.querySelector("#ur").value, name: m.querySelector("#un").value, email: m.querySelector("#ue").value, phone: m.querySelector("#up").value, password: m.querySelector("#uw").value }).then(() => { toast("User created"); render(); }).catch((e) => toast(e.message)); }]]);
-    root.querySelectorAll("[data-reset]").forEach((b) => (b.onclick = () => modal("Reset password", `<div class="stack"><div class="field"><label>New temporary password</label><input class="input" id="np" type="text" minlength="8"></div><div class="err"></div></div>`, [["Cancel", "outline", () => true], ["Reset", "", (m) => { const v = m.querySelector("#np").value; if (v.length < 8) throw new Error("Use at least 8 characters."); S.setPassword(b.dataset.reset, v).then(() => toast("Password reset")); }]])));
-    root.querySelectorAll("[data-toggle]").forEach((b) => (b.onclick = () => { const d = S.load(); const x = d.users.find((y) => y.id === b.dataset.toggle); x.active = !x.active; S.save(d); render(); }));
+    root.querySelectorAll("[data-reset]").forEach((b) => (b.onclick = () => modal("Reset password", `<div class="stack"><div class="field"><label>New temporary password</label><input class="input" id="np" type="text" minlength="8"></div><div class="err"></div></div>`, [["Cancel", "outline", () => true], ["Reset", "", (m) => { const v = m.querySelector("#np").value; if (v.length < 8) throw new Error("Use at least 8 characters."); (online ? YaoAuth.adminSetPassword(b.dataset.reset, v) : S.setPassword(b.dataset.reset, v)).then(() => toast("Password reset")).catch((e) => toast(e.message)); }]])));
+    root.querySelectorAll("[data-toggle]").forEach((b) => (b.onclick = () => { if (online) { const x = staff.find((y) => y.id === b.dataset.toggle); YaoAuth.setActive(x.id, !x.active).then(render).catch((e) => toast(e.message)); return; } const d = S.load(); const x = d.users.find((y) => y.id === b.dataset.toggle); x.active = !x.active; S.save(d); render(); }));
     $("#saveset").onclick = () => { const d = S.load(); d.settings.wholesaleMinCartons = Math.max(2, parseInt($("#wm").value, 10) || 4); d.settings.defaultThreshold = Math.max(0, parseInt($("#dtf").value, 10) || 0); S.save(d); toast("Rules saved"); render(); };
     $("#resetdb").onclick = () => modal("Reset demo data?", "<p>This clears all demo orders, stock changes and new accounts. You will be signed out.</p>", [["Cancel", "outline", () => true], ["Reset", "danger", () => { S.reset().then(() => { location.hash = "#/login"; render(); }); }]]);
   }
 
+  // Sign-in records for both systems, kept in Supabase (admin only).
+  async function logins(u, r) {
+    const appF = r.params.get("app") || "", evF = r.params.get("event") || "";
+    const qs = (k, v) => { const p = new URLSearchParams(r.params); if (v) p.set(k, v); else p.delete(k); return "#/logins?" + p.toString(); };
+    const chip = (k, v, label, cur) => `<a class="chip ${cur === v ? "on" : ""}" href="${qs(k, v)}">${label}</a>`;
+    const head = `<div class="filters-bar"><span class="small muted">System</span>${chip("app", "", "Both", appF)}${chip("app", "website", "Customer website", appF)}${chip("app", "company", "Company web app", appF)}
+      <span class="small muted" style="margin-left:12px">Event</span>${chip("event", "", "All", evF)}${chip("event", "sign_in", "Sign-ins", evF)}${chip("event", "failed", "Failed", evF)}${chip("event", "sign_out", "Sign-outs", evF)}${chip("event", "password_changed", "Password changes", evF)}</div>`;
+    if (!(window.YaoAuth && YaoAuth.enabled)) return shell(u, "logins", "Sign-in records", "", head + '<div class="panel"><div class="pbody">Sign-in records are kept in Supabase. Supabase is not configured in this copy (see shared/js/config.js).</div></div>');
+    shell(u, "logins", "Sign-in records", "Every sign-in, sign-out, failed attempt and password change on both systems, stored in Supabase", head + '<div class="panel"><div class="pbody muted">Loading…</div></div>');
+    let rows = [];
+    try { rows = await YaoAuth.loginRecords({ app: appF, event: evF, limit: 200 }); } catch (e) { toast(e.message); }
+    if (route().parts[0] !== "logins") return;
+    const label = { sign_in: "Signed in", sign_out: "Signed out", failed: "Failed sign-in", password_changed: "Password changed" };
+    const tone = { sign_in: "Paid", sign_out: "Received", failed: "Cancelled", password_changed: "Awaiting payment" };
+    const device = (s) => (!s ? "—" : /Mobile|Android|iPhone/i.test(s) ? "Phone" : /iPad|Tablet/i.test(s) ? "Tablet" : "Computer");
+    root.querySelector(".content").innerHTML = head + `<div class="table-wrap"><table class="table"><thead><tr><th>When</th><th>System</th><th>Account</th><th>Event</th><th>Device</th></tr></thead><tbody>
+      ${rows.map((x) => `<tr><td>${dt(x.created_at)}</td><td>${x.app === "website" ? "Customer website" : "Company web app"}</td><td class="small">${esc(x.email)}</td><td>${badge(tone[x.event]).replace(/>[^<]*</, ">" + label[x.event] + "<")}</td><td class="small muted" title="${esc(x.user_agent || "")}">${device(x.user_agent)}</td></tr>`).join("") || '<tr><td colspan="5" class="muted">No records yet.</td></tr>'}
+      </tbody></table></div><p class="small muted">Showing the latest ${rows.length} records.</p>`;
+  }
+
   // ---------- router ----------
-  const PAGES = { dashboard, "new-order": newOrder, orders, preorders, stock, alerts, activity, payments, deliveries, products, users, settings: users };
+  const PAGES = { dashboard, "new-order": newOrder, orders, preorders, stock, alerts, activity, payments, deliveries, products, users, settings: users, logins };
   function render() {
     const u = S.currentUser("staff"); const r = route(); const page = r.parts[0];
+    if (page === "reset") return resetPage();
     if (!u) { if (page === "forgot") return forgotPage(); if (page !== "login") history.replaceState(null, "", "#/login"); return loginPage(); }
     const allowed = S.ROLE_PAGES[u.role];
     if (!allowed.includes(page)) { location.hash = "#/" + allowed[0]; return; }
@@ -389,5 +432,5 @@
   }
   window.addEventListener("hashchange", render);
   window.addEventListener("storage", (e) => { if (e.key === "yao-proto-db-v1" && !document.querySelector(".modal-back")) render(); });
-  S.ready().then(render);
+  S.ready().then(() => (window.YaoAuth ? YaoAuth.init("company") : null)).then(render);
 })();

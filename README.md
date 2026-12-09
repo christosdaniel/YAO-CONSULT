@@ -25,14 +25,55 @@ That information stays in the company web app.
 
 In this prototype both apps keep their data in the same browser (localStorage) so that a demo order flows from one to the other. In the real system the website will call a public API that returns only customer-safe fields, and the company app will use a separate, staff-only API.
 
-## How to run it
+## How to open each system
 
-Use the live links above. Or open `prototype/website/index.html` (customers) or `prototype/company/index.html` (staff) in Chrome, Edge or Firefox; both work straight from the folder (`file://`). To demo the hand-over between them, use the same browser for both.
+The two systems are separate: different addresses, different sign-in pages, separate sessions. Signing out of one does not sign you out of the other, and an account only works in its own system.
+
+| System | Who | Address | Accounts |
+|---|---|---|---|
+| **Customer website** | Customers | https://christosdaniel.github.io/YAO-CONSULT/ | Customers create their own account on the website |
+| **Company web app** | Admin, warehouse staff, drivers | https://christosdaniel.github.io/YAO-CONSULT/company/ | Only an admin creates these, under *Users & settings* |
+
+- Give customers only the website address. The company address is not linked from the website. Bookmark it on the warehouse PCs and phones.
+- A customer account cannot sign in to the company web app, and a staff account cannot sign in to the website. Both are shown "Email or password is incorrect", and the attempt is recorded.
+- Without the live site, open `prototype/website/index.html` or `prototype/company/index.html` from the folder.
+
+The live addresses work once GitHub Pages is turned on for the branch: *Settings → Pages → Deploy from a branch → `claude/great-curie-hvv7pr`, folder `/ (root)`*.
+
+## Accounts and sign-in records (Supabase)
+
+Logins for both systems are handled by **Supabase** (project `yao-consult`, region London):
+
+- **Supabase Auth** keeps the accounts and passwords (hashed with bcrypt on the server).
+- **`public.profiles`** has one row per account. `kind` = `customer` (website) or `staff` (company web app), plus `role` (admin, staff, driver) and an `active` flag.
+- **`public.login_events`** records every *sign-in*, *sign-out*, *failed sign-in* and *password change*, with the system (`website` or `company`), the email and the time.
+
+Where to see the records:
+
+- **Company web app → Sign-in records** (admin only) lists both systems, filtered by system and event.
+- **Website → My account → Recent sign-ins** shows each customer their own.
+- **Supabase dashboard → Table editor → `login_events`** shows everything.
+
+Security is set in the database (row-level security):
+
+- A customer sees only their own profile and records.
+- Only an active admin can see every account and record, create staff accounts, reset staff passwords or disable an account.
+- Nobody can make themself staff or change their own role.
+
+The database setup is in `supabase/migrations/`, and the demo accounts are in `supabase/seed.sql`. The connection settings are in `prototype/shared/js/config.js`. The key there is the public *publishable* key, which is safe in a web page. Orders, stock and deliveries are still demo data kept in the browser.
+
+### One-time settings in the Supabase dashboard
+
+1. **Authentication → URL Configuration:** set **Site URL** to `https://christosdaniel.github.io/YAO-CONSULT/`. Add `https://christosdaniel.github.io/YAO-CONSULT/prototype/website/` and `https://christosdaniel.github.io/YAO-CONSULT/prototype/company/` under **Redirect URLs**. The confirmation and password-reset emails then bring people back to the right system.
+2. **Authentication → Sign In / Providers → Email:** *Confirm email* is on by default, so new customers must click the link in their email before they can sign in. Supabase's built-in email sender only allows a few emails per hour. Add your own SMTP under **Authentication → Emails** before going live.
+3. Optional: turn on **leaked password protection** under **Authentication → Passwords**.
+
+To run the prototype without Supabase, remove the block in `prototype/shared/js/config.js`. The demo then uses its built-in offline logins.
 
 ### Walkthrough
 
-1. **Customer website:** sign in (or create an account, or use *Forgot password?*). Browse by category or search, open a product, choose the number of cartons and check out with pickup or delivery and a payment method. Follow the order under *My orders*, cancel it while it is still *Received*, pre-order an out-of-stock drink, and edit your details or password.
-2. **Company web app:** sign in as admin or staff. Confirm the payment or clear the cheque under *Payments*, restock under *Stock* or *Pre-orders* (pending pre-orders are fulfilled), assign a vehicle and record the delivery under *Deliveries*, and take a phone order under *New order*. Click your name in the sidebar to change your details or password.
+1. **Customer website:** sign in (or create an account; or use *Forgot password?*, which emails a reset link). Browse by category or search, open a product, choose the number of cartons and check out with pickup or delivery and a payment method. Follow the order under *My orders*, cancel it while it is still *Received*, pre-order an out-of-stock drink, and edit your details or password.
+2. **Company web app:** sign in as admin or staff. Confirm the payment or clear the cheque under *Payments*, restock under *Stock* or *Pre-orders* (pending pre-orders are fulfilled), assign a vehicle and record the delivery under *Deliveries*, and take a phone order under *New order*. Click your name in the sidebar to change your details or password. Admins open **Sign-in records** to see who signed in to which system.
 3. **Driver:** sign in as the driver. Only *Deliveries* is available.
 4. Go back to the customer website: the order status and the updates have changed.
 
@@ -54,7 +95,7 @@ New customers can register on the website. The admin creates staff, driver and a
 | Requirement | Where |
 |---|---|
 | FR1 Catalogue with category, pack and price per carton | Website: home, shop and product pages (from the 28/02/2026 price list). Wholesale and retail prices are kept in the company app |
-| FR2 Register and log in | Website sign in / register; company web app staff sign in |
+| FR2 Register and log in | Website sign in / register; company web app staff sign in. Accounts and sign-in records in Supabase |
 | FR3 Bulk orders (several products) | Cart and staff new-order screen; the order type (*Bulk*) shows in the company app only |
 | FR4 Retail vs wholesale by quantity | Applied per product line automatically: retail for 1–3 cartons, wholesale from 4 (Admin → Users & settings, see OI1). Not explained on the website |
 | FR5 Pickup or delivery | Checkout and new-order screen |
@@ -67,7 +108,7 @@ New customers can register on the website. The admin creates staff, driver and a
 | FR14 Contact details | Website header, footer and Help page: phone and WhatsApp 0244 099 138, email paulmensah@yahoo.com |
 | FR15 Admin manages products and prices | **Products & prices** (add / edit, flagged prices to check) |
 | FR16 Role-based access | Sidebar and pages differ for Admin, Staff and Driver |
-| NFR1 Hashed passwords | Salted SHA-256 in the prototype; use bcrypt or Argon2 in production |
+| NFR1 Hashed passwords | Supabase Auth (bcrypt). Offline demo mode: salted SHA-256 |
 | NFR2 Stock never below zero | Enforced in `store.js` (`moveStock`) |
 | NFR3 Phone and desktop browsers | Both parts are responsive. Website tested at 360, 390, 768, 1024 and 1440 px wide, with a bottom menu, sticky *Add to cart* and *Checkout* bars on phones |
 | Confidentiality | The website hides stock levels, pricing rules, product totals and fleet details (see above) |
@@ -89,7 +130,11 @@ prototype/
     js/data.js        product catalogue (generated)
     js/store.js       demo data store + business rules (pricing, stock, pre-orders, payments, deliveries, auth)
     js/icons.js       line icons
+    js/config.js      Supabase project address and publishable key
+    js/auth.js        sign-in through Supabase + sign-in records
+    js/vendor/        supabase-js 2.120 (MIT)
     assets/           client logo and product photos (alcohol.zip)
+supabase/             database migration (accounts, sign-in records, security rules) and demo accounts
 docs/                 product catalogue CSV, photo index CSV, use case & sequence diagrams (draw.io)
 tools/build_data.py   regenerates prototype/shared/js/data.js from the catalogue CSV
 ```

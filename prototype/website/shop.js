@@ -96,14 +96,14 @@
   function route() { const h = location.hash.replace(/^#\/?/, ""); const [path, qs] = h.split("?"); return { path: path || "", parts: (path || "").split("/"), params: new URLSearchParams(qs || "") }; }
   function go() {
     const r = route(); window.scrollTo(0, 0);
-    const open = ["login", "register", "forgot"];
+    const open = ["login", "register", "forgot", "reset"];
     const u = S.currentUser("customer");
     // The website starts at sign-in: every other page needs a customer account.
     if (!u && !open.includes(r.parts[0])) { if (r.path) sessionStorage.setItem("yao-after-login", location.hash); location.replace("#/login"); return; }
-    if (u && open.includes(r.parts[0])) { location.replace("#/"); return; }
+    if (u && open.includes(r.parts[0]) && r.parts[0] !== "reset") { location.replace("#/"); return; }
     renderHeader();
     document.body.classList.toggle("signed-out", !u);
-    const page = { "": home, shop, product, cart: cartPage, checkout, order: orderPage, login: () => authPage("login"), register: () => authPage("register"), forgot: forgotPage, account, contact }[r.parts[0]] || home;
+    const page = { "": home, shop, product, cart: cartPage, checkout, order: orderPage, login: () => authPage("login"), register: () => authPage("register"), forgot: forgotPage, reset: resetPage, account, contact }[r.parts[0]] || home;
     page(r);
   }
 
@@ -313,7 +313,21 @@
         if (mode === "register") await S.register(Object.assign(d, { type: "customer" }));
         await S.login("customer", d.email, d.password);
         sessionStorage.removeItem("yao-after-login"); location.hash = after;
-      } catch (err) { $("#err").innerHTML = `<div class="form-error">${esc(err.message)}</div>`; }
+      } catch (err) { $("#err").innerHTML = `<div class="${err.confirm ? "form-ok" : "form-error"}">${esc(err.message)}</div>`; if (err.confirm) f.reset(); }
+    };
+  }
+
+  function authShell(title, sub, body) {
+    return `<div class="auth-wrap"><div class="auth-side"><span class="pill" style="align-self:flex-start">Account help</span><h1 style="font-size:38px">Reset your password</h1><p>${sub}</p></div>
+      <div class="auth-form"><h1>${title}</h1><p class="muted" style="margin:0">Remembered it? <a href="#/login">Back to sign in</a></p>${body}</div></div>`;
+  }
+  // Set a new password after opening the link from the reset email.
+  function resetPage() {
+    app.innerHTML = authShell("Choose a new password", "You opened the link from our email. Choose a new password for your account.", `<form id="np" class="stack"><div class="field"><label>New password (8+ characters)</label><input class="input" name="password" type="password" minlength="8" required autocomplete="new-password"></div><div id="err"></div><button class="btn block big">Save new password</button></form>`);
+    $("#np").onsubmit = async (e) => {
+      e.preventDefault();
+      try { await YaoAuth.setNewPassword(e.target.password.value); toast("Password changed. Sign in with your new password."); location.hash = "#/login"; }
+      catch (err) { $("#err").innerHTML = `<div class="form-error">${esc(err.message)}</div>`; }
     };
   }
 
@@ -332,7 +346,11 @@
       $("#fp").onsubmit = async (e) => {
         e.preventDefault(); const d = Object.fromEntries(new FormData(e.target));
         try {
-          if (step === 1) { email = d.email; sent = S.requestReset("customer", email); step = 2; draw(); }
+          if (step === 1) {
+            email = d.email; sent = await S.requestReset("customer", email);
+            if (sent.link) { app.innerHTML = authShell("Check your email", "We have sent you a link to reset your password.", `<div class="form-ok">${icon("mail", 16)} If an account exists for <b>${esc(email)}</b>, we have emailed a link to reset the password. Open it on this device.</div><a class="btn outline block" href="#/login">Back to sign in</a>`); return; }
+            step = 2; draw();
+          }
           else { await S.resetPassword("customer", email, d.code, d.password); toast("Password changed. Sign in with your new password."); location.hash = "#/login"; }
         } catch (err) { $("#err").innerHTML = `<div class="form-error">${esc(err.message)}</div>`; }
       };
@@ -357,6 +375,7 @@
         <div><h2>My pre-orders</h2>${pre.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Pre-order</th><th>Product</th><th>Cartons</th><th>Requested</th><th>Status</th></tr></thead><tbody>
           ${pre.map((x) => { const p = S.product(x.productId); return `<tr><td><b>${x.id}</b></td><td>${esc(p ? p.name : "")}</td><td>${x.qty}</td><td>${S.dt(x.created)}</td><td><span class="badge ${tone(x.status)}">${x.status}${x.orderId ? " → " + x.orderId : ""}</span>${x.status === "Pending" ? ` <button class="btn ghost sm" data-cancel-po="${x.id}">Cancel</button>` : ""}</td></tr>`; }).join("")}
           </tbody></table></div>` : '<div class="card pad muted">No pre-orders. When a product is out of stock you can pre-order it from its page.</div>'}</div>
+        ${window.YaoAuth && YaoAuth.enabled ? `<div class="card pad"><h3>${icon("lock", 18)} Recent sign-ins</h3><div id="logins" class="small muted">Loading…</div></div>` : ""}
         <div class="acct-grid">
           <form class="card pad stack" id="profile"><h3>${icon("user", 18)} My details</h3>
             <div class="field"><label>Full name</label><input class="input" name="name" required value="${esc(u.name)}"></div>
@@ -371,6 +390,7 @@
         </div>
       </div>`;
     $("#logout").onclick = () => { S.logout("customer"); cart.clear(); location.hash = "#/login"; };
+    if ($("#logins")) YaoAuth.loginRecords({ mine: true, limit: 5 }).then((rows) => { $("#logins").innerHTML = rows.length ? rows.map((x) => `<div style="padding:6px 0;border-bottom:1px solid var(--line)"><b>${{ sign_in: "Signed in", sign_out: "Signed out", failed: "Failed sign-in", password_changed: "Password changed" }[x.event]}</b> · ${S.dt(x.created_at)}</div>`).join("") : "No sign-ins recorded yet."; }).catch(() => { $("#logins").textContent = "Could not load sign-in history."; });
     $("#profile").onsubmit = (e) => { e.preventDefault(); try { S.updateProfile(u.id, Object.fromEntries(new FormData(e.target))); toast("Your details have been saved."); go(); } catch (err) { $("#perr").innerHTML = `<div class="form-error">${esc(err.message)}</div>`; } };
     $("#pw").onsubmit = async (e) => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); try { await S.changePassword(u.id, d.current, d.next); e.target.reset(); toast("Password changed."); } catch (err) { $("#pwerr").innerHTML = `<div class="form-error">${esc(err.message)}</div>`; } };
     app.querySelectorAll("[data-cancel-po]").forEach((b) => (b.onclick = () => { if (!confirm("Cancel pre-order " + b.dataset.cancelPo + "?")) return; try { S.cancelPreOrder(b.dataset.cancelPo, u.id); toast("Pre-order cancelled."); go(); } catch (err) { toast(err.message); } }));
@@ -397,5 +417,5 @@
   });
   window.addEventListener("hashchange", go);
   window.addEventListener("yao-db", () => renderHeader());
-  S.ready().then(() => { renderFooter(); go(); });
+  S.ready().then(() => (window.YaoAuth ? YaoAuth.init("website") : null)).then(() => { renderFooter(); go(); });
 })();
