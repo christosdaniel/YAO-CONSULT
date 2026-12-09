@@ -3,6 +3,7 @@
  */
 (function () {
   "use strict";
+  const B = window.YAO_BASE || "";
   const S = window.YaoStore, $ = (s, el = document) => el.querySelector(s), esc = S.esc, fmt = S.fmt, dt = S.dt;
   const root = $("#root");
   const ROLE_LABEL = { admin: "Admin (Manager)", staff: "Warehouse Staff", driver: "Driver" };
@@ -26,7 +27,7 @@
 
   // ---------- login ----------
   function loginPage() {
-    root.innerHTML = `<div class="login-page"><div class="login-side"><span class="brand"><img src="assets/logo.png" alt="Yao Consult"></span>
+    root.innerHTML = `<div class="login-page"><div class="login-side"><span class="brand"><img src="${B}assets/logo.png" alt="Yao Consult"></span>
       <div><h1 style="font-size:40px">Warehouse management, in your browser.</h1><p style="opacity:.85;font-size:17px;max-width:480px">Take phone and walk-in orders, track stock in cartons, get low-stock alerts, confirm payments and log every delivery. Works on any PC, laptop, tablet or phone, with nothing to install.</p></div>
       <div class="small" style="opacity:.7">Main Warehouse · Tantra Hills, Accra · Staff access only</div></div>
       <div class="login-form"><form id="f">
@@ -38,7 +39,6 @@
         <div class="small muted"><a href="#/forgot">Forgot your password?</a> We send a reset code to your phone, or an administrator can reset it.</div>
         <div class="demo-box"><b>Demo accounts</b> (click to fill in):
           <div class="role-tabs" style="margin-top:8px"><button type="button" data-demo="admin@yao.demo|admin123">Admin</button><button type="button" data-demo="staff@yao.demo|staff123">Warehouse staff</button><button type="button" data-demo="driver@yao.demo|driver123">Driver</button></div></div>
-        <a class="small" href="index.html">← Back to prototype home</a>
       </form></div></div>`;
     const f = $("#f");
     root.querySelectorAll("[data-demo]").forEach((b) => (b.onclick = () => { const [e, p] = b.dataset.demo.split("|"); f.email.value = e; f.password.value = p; root.querySelectorAll("[data-demo]").forEach((x) => x.classList.toggle("on", x === b)); }));
@@ -52,7 +52,7 @@
   function forgotPage() {
     let step = 1, email = "", sent = null;
     const draw = () => {
-      root.innerHTML = `<div class="login-page"><div class="login-side"><span class="brand"><img src="assets/logo.png" alt="Yao Consult"></span>
+      root.innerHTML = `<div class="login-page"><div class="login-side"><span class="brand"><img src="${B}assets/logo.png" alt="Yao Consult"></span>
         <div><h1 style="font-size:40px">Reset your password</h1><p style="opacity:.85;font-size:17px;max-width:480px">Enter the email on your staff account. A 6-digit code is sent to the phone number on file.</p></div>
         <div class="small" style="opacity:.7">If you no longer have that phone, ask an administrator to reset your password.</div></div>
         <div class="login-form"><form id="fp">
@@ -112,7 +112,7 @@
     const db = S.load(); const allowed = S.ROLE_PAGES[u.role]; const c = counts(db, u);
     const items = []; let pendingSec = null;
     NAV.forEach((n) => { if (n.length === 1) { pendingSec = n[0]; return; } if (!allowed.includes(n[0])) return; if (pendingSec) { items.push(`<div class="sec">${pendingSec}</div>`); pendingSec = null; } const k = c[n[0]]; items.push(`<a class="nav ${page === n[0] ? "on" : ""}" href="#/${n[0]}">${icon(n[1], 18)} ${n[2]}${k ? `<span class="count ${n[0] === "alerts" ? "red" : ""}">${k}</span>` : ""}</a>`); });
-    root.innerHTML = `<div class="app-shell"><aside class="sidebar" id="sb"><div class="brand"><img src="assets/logo.png" alt="Yao Consult"></div>${items.join("")}
+    root.innerHTML = `<div class="app-shell"><aside class="sidebar" id="sb"><div class="brand"><img src="${B}assets/logo.png" alt="Yao Consult"></div>${items.join("")}
       <div class="me"><button class="me-btn" id="me" title="My account"><span class="avatar">${esc(u.name.split(" ").map((w) => w[0]).join("").slice(0, 2))}</span><div style="min-width:0"><div style="font-weight:600;font-size:13px">${esc(u.name)}</div><div class="small" style="opacity:.75">${ROLE_LABEL[u.role]}</div></div></button><span class="spacer"></span><button class="btn ghost sm" id="logout" title="Sign out" style="color:#fff">${icon("logout", 18)}</button></div></aside>
       <main><div class="topbar"><button class="btn ghost sm menu-btn" id="menu">${icon("menu", 22)}</button><div><h1>${title}</h1><div class="small muted">${sub || ""}</div></div><span class="spacer"></span>
         ${u.role !== "driver" ? `<form class="search" id="gs" style="flex:0 1 320px">${icon("search", 16)}<input placeholder="Search product or order no."></form>` : ""}

@@ -1,4 +1,4 @@
-"""Build prototype/js/data.js from docs/Yao_Consult_Product_Catalogue.csv.
+"""Build prototype/shared/js/data.js from docs/Yao_Consult_Product_Catalogue.csv.
 
 Run from the repository root:  python3 tools/build_data.py
 
@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "docs" / "Yao_Consult_Product_Catalogue.csv"
-OUT = ROOT / "prototype" / "js" / "data.js"
+OUT = ROOT / "prototype" / "shared" / "js" / "data.js"
 
 CATEGORY_NAMES = {
     "Dairy and milk drinks": "Dairy & Milk Drinks",
@@ -64,7 +64,9 @@ def tidy(name):
 def photo_for(name):
     low = name.lower()
     for key, num in PHOTO_RULES:
-        if key in low:
+        # Short keys must be whole words, so "jw" does not catch "Jwango".
+        hit = re.search(r"(?<![a-z])" + re.escape(key) + r"(?![a-z])", low) if len(key) <= 3 else key in low
+        if hit:
             return num
     return None
 

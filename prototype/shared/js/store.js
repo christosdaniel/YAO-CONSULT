@@ -183,7 +183,7 @@
     const lines = items.map(({ productId, qty }) => {
       const p = product(db, productId);
       if (!p) throw new Error("Unknown product.");
-      if (qty > p.stock) throw new Error(`Only ${p.stock} cartons of ${p.name} in stock. Reduce the quantity or pre-order it.`);
+      if (qty > p.stock) throw new Error(source === "Online" ? `We do not have enough ${p.name} for that quantity right now. Reduce the quantity or pre-order it.` : `Only ${p.stock} cartons of ${p.name} in stock. Reduce the quantity or pre-order it.`);
       return lineFor(db, p, qty);
     });
     const id = "YC-" + (1840 + db.orders.length);
@@ -275,6 +275,6 @@
     register, login, logout, currentUser, setPassword, changePassword, requestReset, resetPassword, updateProfile, ROLE_PAGES,
     product: (id) => product(load(), id), placeOrder, setOrderStatus, cancelOrder, cancelPreOrder, confirmPayment, createPreOrder, restock, adjustStock,
     assignDelivery, recordDelivery, updateProduct, addProduct,
-    photoUrl: (p, base) => (p && p.photo ? `${base || ""}assets/photos/photo_${p.photo}.jpg` : null),
+    photoUrl: (p, base) => (p && p.photo ? `${base || window.YAO_BASE || ""}assets/photos/photo_${p.photo}.jpg` : null),
   };
 })();
