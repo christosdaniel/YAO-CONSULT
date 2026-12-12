@@ -386,7 +386,7 @@ body.app { background: var(--surface); }
   .cart-line { grid-template-columns: 64px 1fr; gap: 10px 12px; }
   .cart-line .qty { grid-column: 2; justify-self: start; }
   .cart-line .cl-total { grid-column: 1 / -1; grid-row: auto; display: flex; justify-content: space-between; align-items: center; }
-  .cart-layout .summary .btn { display: none; }
+  .cart-layout .summary a.btn[href="#/checkout"] { display: none; } /* the cart repeats it in .sticky-buy */
   .sticky-buy { display: flex; position: fixed; left: 0; right: 0; bottom: 64px; background: #fff; border-top: 1px solid var(--line); padding: 10px 16px; gap: 12px; align-items: center; justify-content: space-between; z-index: 29; box-shadow: 0 -6px 18px rgba(6,0,128,.08); }
   .sticky-buy b { display: block; font-size: 18px; color: var(--navy); }
   .sticky-buy .btn { flex: 0 0 50%; }
